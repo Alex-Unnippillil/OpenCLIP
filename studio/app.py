@@ -548,6 +548,7 @@ class App(tk.Tk):
         clips=list(self.highlights)
         cp,arch=self.checkpoint.get(),self.arch.get()
         device,audio=self.live_device.get(),self.audio_evidence.get()
+        classifier=self.event_classifier.get()
         event=None
         if sidecar.is_file():
             try:
@@ -565,7 +566,7 @@ class App(tk.Tk):
         if not messagebox.askyesno("Generate anime film","Run local video diffusion after closing or pausing gameplay and stopping OBS capture?"):
             return
         def process():
-            hs=clips or core.analyze(source,count,1,cp,arch,device,progress=lambda msg:self.events.put(("progress",None,msg)),game=game,audio=audio)
+            hs=clips or core.analyze(source,count,1,cp,arch,device,progress=lambda msg:self.events.put(("progress",None,msg)),game=game,audio=audio,classifier=classifier)
             if event:
                 hs=[core.Highlight(h.start,h.end,h.score,event) for h in hs]
             manifest=cinematic.new_job(source,game,hs,inp,out,style,*models,max_shots=count,**options)

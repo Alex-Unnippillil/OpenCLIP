@@ -112,16 +112,16 @@ class ClipScorer:
         tokenizer = open_clip.get_tokenizer(architecture)
         with torch.inference_mode():
             self.text = torch.nn.functional.normalize(self.model.encode_text(tokenizer(self.labels).to(self.device)), dim=-1)
-    def embedding(self,rgb):
+    def _encode(self,rgb):
         t=self.torch
-        with t.inference_mode():
-            im=self.transform(self.Image.fromarray(rgb)).unsqueeze(0).to(self.device)
-            return t.nn.functional.normalize(self.model.encode_image(im),dim=-1)[0].float().cpu().numpy()
+        im=self.transform(self.Image.fromarray(rgb)).unsqueeze(0).to(self.device)
+        return t.nn.functional.normalize(self.model.encode_image(im),dim=-1)[0]
+    def embedding(self,rgb):
+        with self.torch.inference_mode():
+            return self._encode(rgb).float().cpu().numpy()
     def score(self, rgb):
-        t = self.torch
-        with t.inference_mode():
-            vec=t.as_tensor(self.embedding(rgb),device=self.device,dtype=self.text.dtype)
-            scores = vec @ self.text.T
+        with self.torch.inference_mode():
+            scores = self._encode(rgb) @ self.text.T
             n = len(self.labels)-2
             best = int(scores[:n].argmax().item())
             margin = float((scores[best]-scores[n:].max()).item())
