@@ -6,6 +6,7 @@ uses them. Unknown or ambiguous executables are never guessed in automatic mode.
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 import json
+import math
 import os
 import profiles
 
@@ -51,6 +52,9 @@ class GameConfig:
     device:str="cpu"
     hud:str=""
     classifier:str=""
+    program_scene:str=""
+    audio_input:str=""
+    settle_seconds:float=30.
 
 def load(path):
     path=Path(path).resolve()
@@ -74,6 +78,12 @@ def load(path):
         source=item.get("source","").strip()
         if not source:
             raise ValueError("Automatic mode requires an explicit OBS capture source per game.")
+        scene=item.get("program_scene","").strip()
+        if not scene:
+            raise ValueError("Automatic mode requires an expected OBS program_scene.")
+        settle=float(item.get("settle_seconds",30))
+        if not math.isfinite(settle) or not 0<=settle<=300:
+            raise ValueError("settle_seconds must be 0–300.")
         device=item.get("device","cpu")
         if device not in ("cpu","cuda","auto","ov:NPU","ov:CPU","ov:GPU"):
             raise ValueError("Unsupported inference device.")
@@ -91,7 +101,7 @@ def load(path):
         if Path(checkpoint).suffix.lower()!=(".json" if device.startswith("ov:") else ".safetensors"):
             raise ValueError("Checkpoint does not match selected backend.")
         entries[game]=GameConfig(game,keys,source,checkpoint,item.get("architecture","ViT-B-32"),
-             device,local("hud"),local("classifier"))
+             device,local("hud"),local("classifier"),scene,item.get("audio_input","").strip(),settle)
     return entries
 
 def resolve(executable,entries):

@@ -10,6 +10,8 @@ import core
 import profiles
 import game_registry
 from scheduler import Scheduler
+from audio_live import Meter, fuse
+from contextlib import ExitStack
 
 @dataclass
 class Trigger:
@@ -75,7 +77,7 @@ class Monitor:
     @property
     def running(self):
         return self.thread is not None and self.thread.is_alive()
-    def start(self,password,source,game,checkpoint,arch,device,rate,threshold,postroll,cooldown,hud_config="",classifier="",registry_path="",adaptive=True):
+    def start(self,password,source,game,checkpoint,arch,device,rate,threshold,postroll,cooldown,hud_config="",classifier="",registry_path="",adaptive=True,audio_input=""):
         if self.running:
             raise RuntimeError("Live recognition already running.")
         entries=game_registry.load(registry_path) if registry_path else None
@@ -86,11 +88,11 @@ class Monitor:
         if not .2<=rate<=5 or not .05<=threshold<=.99 or not 0<=postroll<=10 or not 5<=cooldown<=300:
             raise ValueError("Invalid live settings.")
         self.stop_event.clear()
-        self.thread=threading.Thread(target=self._run,args=(password,source,game,checkpoint,arch,device,rate,threshold,postroll,cooldown,hud_config,classifier,entries,adaptive),daemon=True)
+        self.thread=threading.Thread(target=self._run,args=(password,source,game,checkpoint,arch,device,rate,threshold,postroll,cooldown,hud_config,classifier,entries,adaptive,audio_input),daemon=True)
         self.thread.start()
     def stop(self):
         self.stop_event.set()
-    def _run(self,password,source,game,checkpoint,arch,device,rate,threshold,postroll,cooldown,hud_config,classifier,entries,adaptive):
+    def _run(self,password,source,game,checkpoint,arch,device,rate,threshold,postroll,cooldown,hud_config,classifier,entries,adaptive,audio_input):
         try:
             import obsws_python as obs
             import cv2
@@ -101,13 +103,20 @@ class Monitor:
             scheduler=Scheduler(rate)
             current=None
             model=hud=None
-            manual=game_registry.GameConfig(game,(),source,checkpoint,arch,device,hud_config,classifier)
+            manual=game_registry.GameConfig(game,(),source,checkpoint,arch,device,hud_config,classifier,audio_input=audio_input)
             last_stats=0.
             cycle=0.
             decision=None
             waiting=False
+            scene_since=None
+            meter=Meter()
             psutil.cpu_percent(interval=None)
-            with obs.ReqClient(host="127.0.0.1",port=4455,password=password,timeout=5) as client:
+            with ExitStack() as stack:
+                client=stack.enter_context(obs.ReqClient(host="127.0.0.1",port=4455,password=password,timeout=5))
+                if audio_input or (entries and any(e.audio_input for e in entries.values())):
+                    events=obs.EventClient(host="127.0.0.1",port=4455,password=password,timeout=5,subs=1<<16)
+                    stack.callback(events.disconnect)
+                    events.callback.register(meter.on_input_volume_meters)
                 if not client.send("GetReplayBufferStatus",raw=True)["outputActive"]:
                     raise RuntimeError("Start OBS replay buffer first.")
                 self.notify("Live recognition active: "+("automatic foreground mode" if entries else game))
@@ -118,6 +127,7 @@ class Monitor:
                     if selected is None:
                         # Do not analyze desktop/chat or preserve a stale pending event.
                         pending=None
+                        scene_since=None
                         trigger.hits=0
                         trigger.last_label=""
                         if not waiting:
@@ -136,6 +146,8 @@ class Monitor:
                             profiles.labels(selected.game),selected.classifier,selected.game)
                         hud=HUD(selected.hud,selected.game) if selected.hud else None
                         current=selected
+                        meter.select(current.audio_input)
+                        scene_since=None
                         scheduler=Scheduler(rate)
                         last_stats=0.
                         cycle=0.
@@ -143,13 +155,29 @@ class Monitor:
                         continue
                     if self.stop_event.is_set():
                         break
+                    if entries:
+                        actual=client.send("GetCurrentProgramScene",raw=True).get("currentProgramSceneName")
+                        if actual!=current.program_scene:
+                            pending=None
+                            scene_since=None
+                            trigger.hits=0
+                            trigger.last_label=""
+                            self.notify("Automatic mode paused: expected OBS program scene "+current.program_scene)
+                            self.stop_event.wait(.5)
+                            continue
+                        if scene_since is None:
+                            scene_since=began
+                        if began-scene_since<current.settle_seconds:
+                            self.notify(f"Buffer settling: {current.game} | {current.settle_seconds-(began-scene_since):.1f}s remaining")
+                            self.stop_event.wait(.5)
+                            continue
                     if pending and began>=pending[0]:
-                        _,label,score,origin=pending
+                        _,label,score,origin,visual,novelty=pending
                         path=save_replay(client,self.stop_event)
                         if path:
                             meta={"game":current.game,"candidate_event":label,"score":round(score,4),
                                   "source":str(path),"postroll_seconds":postroll,
-                                  "detection":origin,"captured_at":time.time(),"inference_device":current.device,"obs_source":current.source}
+                                  "detection":origin,"captured_at":time.time(),"inference_device":current.device,"obs_source":current.source,"visual_score":visual,"audio_novelty":novelty}
                             sidecar=path.with_suffix(".json")
                             temp=sidecar.with_suffix(".tmp")
                             temp.write_text(json.dumps(meta,indent=2),encoding="utf-8")
@@ -159,6 +187,7 @@ class Monitor:
                     # Saving may take seconds; recheck focus before taking another image.
                     if entries and game_registry.resolve(game_registry.foreground_executable(),entries)!=current:
                         pending=None
+                        scene_since=None
                         trigger.hits=0
                         trigger.last_label=""
                         continue
@@ -178,10 +207,14 @@ class Monitor:
                         if match and match[0]>score:
                             score,label=match
                             origin="HUD template candidate"
+                    visual=score
+                    novelty=meter.novelty() if current.audio_input else None
+                    score=fuse(score,novelty,threshold)
                     now=time.monotonic()
                     cycle=now-capture_start
                     if entries and game_registry.resolve(game_registry.foreground_executable(),entries)!=current:
                         pending=None
+                        scene_since=None
                         trigger.hits=0
                         trigger.last_label=""
                         continue
@@ -189,7 +222,7 @@ class Monitor:
                     reason=decision.reason if adaptive and decision else "fixed"
                     self.notify(f"{current.game} | {label} | score {score:.3f} | {cycle*1000:.0f} ms | {actual_rate:.2f} samples/s ({reason})")
                     if pending is None and trigger.update(now,score,label):
-                        pending=(now+postroll,label,score,origin)
+                        pending=(now+postroll,label,score,origin,round(visual,4),None if novelty is None else round(novelty,4))
                         self.notify("Candidate detected; saving after post-roll: "+label)
                     delay=max(0,1/actual_rate-(time.monotonic()-began))
                     if pending:

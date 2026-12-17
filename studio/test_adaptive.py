@@ -24,7 +24,7 @@ class GameTests(unittest.TestCase):
             p=Path(d)
             (p/"weights.safetensors").touch()
             path=p/"games.json"
-            a={"game":"Generic","executables":["game.exe"],"source":"Game capture","checkpoint":"weights.safetensors"}
+            a={"game":"Generic","executables":["game.exe"],"source":"Game capture","program_scene":"Gameplay","checkpoint":"weights.safetensors"}
             path.write_text(json.dumps({"schema":1,"games":[a]}))
             entry=load(path)["Generic"]
             self.assertEqual(Path(entry.checkpoint),(p/"weights.safetensors").resolve())
@@ -56,3 +56,23 @@ class GameTests(unittest.TestCase):
     def test_missing_stats_backoff(self):
         s=Scheduler(1)
         self.assertLess(s.update({},25,.05).rate,1)
+
+
+class AudioTests(unittest.TestCase):
+    def test_named_meter_and_fusion(self):
+        from audio_live import level_for, fuse
+        self.assertEqual(level_for([{"inputName":"Game","inputLevelsMul":[[.2,.7,.9],[.3,.5,.8]]}],"Game"),.3)
+        self.assertIsNone(level_for([{"inputName":"Mic","inputLevelsMul":[[.9,.9,.9]]}],"Game"))
+        self.assertEqual(fuse(.3,1,.66),.3)
+        self.assertAlmostEqual(fuse(.64,1,.66),.69)
+        self.assertEqual(fuse(.8,None,.66),.8)
+    def test_meter_freshness_and_selection(self):
+        from audio_live import Meter
+        m=Meter()
+        m.select("Game")
+        m.history.extend([(float(i)/10,.02) for i in range(30)])
+        m.history.append((4.,.2))
+        self.assertEqual(m.novelty(4.),1)
+        self.assertIsNone(m.novelty(6.))
+        m.select("Other")
+        self.assertIsNone(m.novelty(4.))

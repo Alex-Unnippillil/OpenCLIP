@@ -489,6 +489,7 @@ class App(tk.Tk):
         self.live_device=self.field(p,"Device (cpu/cuda/ov:NPU)","cpu")
         self.hud_config=self.field(p,"Optional HUD JSON","","file")
         self.event_classifier=self.field(p,"Trained event head (NPZ)","","file")
+        self.live_audio=self.field(p,"OBS audio input (optional)","")
         self.live_rate=self.field(p,"Samples per second","1")
         self.live_threshold=self.field(p,"Candidate threshold","0.66")
         self.live_post=self.field(p,"Post-roll seconds","3")
@@ -508,7 +509,7 @@ class App(tk.Tk):
             raise ValueError("Select a game registry JSON for automatic mode.")
         self.monitor.start(self.obs_password.get(),self.live_source.get(),self.live_game.get(),
                            self.checkpoint.get(),self.arch.get(),self.live_device.get(),float(self.live_rate.get()),
-                           float(self.live_threshold.get()),float(self.live_post.get()),float(self.live_cooldown.get()),self.hud_config.get(),self.event_classifier.get(),registry,self.adaptive_live.get())
+                           float(self.live_threshold.get()),float(self.live_post.get()),float(self.live_cooldown.get()),self.hud_config.get(),self.event_classifier.get(),registry,self.adaptive_live.get(),self.live_audio.get() if not registry else "")
 
     def cinematic_page(self):
         p=self.page("Anime film","Generate complete short multi-shot anime films with a built-in local Wan VACE graph. Install models in ComfyUI first.")
