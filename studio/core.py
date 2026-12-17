@@ -123,7 +123,13 @@ class ClipScorer:
             margin = float((scores[best]-scores[n:].max()).item())
             return 1/(1+math.exp(-10*margin)), self.labels[best]
 
-def analyze(path, count=5, sample_fps=2.0, checkpoint="", architecture="ViT-B-32", device="auto", progress=lambda s: None, game="Generic"):
+def make_scorer(checkpoint, architecture, device, labels):
+    if device.lower().startswith("ov:"):
+        from ov_backend import OVScorer
+        return OVScorer(checkpoint,device.split(":",1)[1].upper(),labels)
+    return ClipScorer(checkpoint,architecture,device,labels)
+
+def analyze(path, count=5, sample_fps=2.0, checkpoint="", architecture="ViT-B-32", device="auto", progress=lambda s: None, game="Generic", audio=False, hud_config=""):
     import cv2
     import numpy as np
     path = media_path(path)
@@ -131,7 +137,10 @@ def analyze(path, count=5, sample_fps=2.0, checkpoint="", architecture="ViT-B-32
     if not 0.2 <= sample_fps <= 10 or not 1 <= count <= 100:
         raise ValueError("Sampling must be 0.2–10 FPS, count 1–100.")
     import profiles
-    clip = ClipScorer(checkpoint, architecture, device, profiles.labels(game)) if checkpoint else None
+    clip = make_scorer(checkpoint, architecture, device, profiles.labels(game)) if checkpoint else None
+    import evidence
+    hud = evidence.HUD(hud_config,game) if hud_config else None
+    audio_scores = evidence.audio_track(path,total) if audio else []
     cap = cv2.VideoCapture(str(path))
     if not cap.isOpened():
         raise RuntimeError("OpenCV could not decode the video.")
@@ -150,6 +159,12 @@ def analyze(path, count=5, sample_fps=2.0, checkpoint="", architecture="ViT-B-32
             if clip:
                 sem, label = clip.score(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
                 score = .35*motion + .65*sem
+            if len(audio_scores) and int(t*2)<len(audio_scores):
+                score=.85*score+.15*float(audio_scores[int(t*2)])
+            if hud:
+                match=hud.score(frame)
+                if match and match[0]>score:
+                    score,label=match
             samples.append((t, score, label))
             if i % 20 == 0:
                 progress(f"Analyzing {t:.1f} / {total:.1f} seconds")

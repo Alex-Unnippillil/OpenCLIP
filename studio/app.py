@@ -239,8 +239,9 @@ class App(tk.Tk):
             n,f,cp,a=int(self.count.get()),float(self.sample.get()),self.checkpoint.get(),self.arch.get()
             s,v=self.style.get(),self.vertical.get()
             game=self.live_game.get()
+            device,audio,hud=self.live_device.get(),self.audio_evidence.get(),self.hud_config.get()
             def process():
-                hs=core.analyze(p,n,f,cp,a,progress=lambda msg:self.events.put(("progress",None,msg)),game=game)
+                hs=core.analyze(p,n,f,cp,a,device,progress=lambda msg:self.events.put(("progress",None,msg)),game=game,audio=audio,hud_config=hud)
                 return hs,core.montage(p,hs,s,v)
             def done(result):
                 hs,out=result
@@ -258,7 +259,9 @@ class App(tk.Tk):
         self.source_label = tk.StringVar(value="No video selected")
         ttk.Label(p,textvariable=self.source_label,wraplength=900).pack(anchor="w")
         self.buttons(p,[("Choose source",self.choose_source),("Preview source",lambda:self.open_path(self.get_source()))])
-        self.checkpoint = self.field(p,"Optional CLIP checkpoint","","file")
+        self.checkpoint = self.field(p,"CLIP weights / OV manifest","","file")
+        self.audio_evidence=tk.BooleanVar(value=True)
+        ttk.Checkbutton(p,text="Use recorded audio loudness as supplemental evidence",variable=self.audio_evidence).pack(anchor="w")
         self.arch = self.field(p,"CLIP architecture","ViT-B-32")
         self.count = self.field(p,"Maximum highlights","5")
         self.sample = self.field(p,"Analysis FPS","2")
@@ -312,7 +315,8 @@ class App(tk.Tk):
         p=self.get_source()
         n,f,cp,a=int(self.count.get()),float(self.sample.get()),self.checkpoint.get(),self.arch.get()
         game=self.live_game.get()
-        self.work(lambda:core.analyze(p,n,f,cp,a,progress=lambda msg:self.events.put(("progress",None,msg)),game=game),self.analysis_done)
+        device,audio,hud=self.live_device.get(),self.audio_evidence.get(),self.hud_config.get()
+        self.work(lambda:core.analyze(p,n,f,cp,a,device,progress=lambda msg:self.events.put(("progress",None,msg)),game=game,audio=audio,hud_config=hud),self.analysis_done)
 
     def analysis_done(self,x):
         self.highlights=x
@@ -443,7 +447,8 @@ class App(tk.Tk):
         self.live_game=tk.StringVar(value="League of Legends")
         ttk.Combobox(p,textvariable=self.live_game,values=list(profiles.PROFILES),state="readonly").pack(fill="x",pady=5)
         self.live_source=self.field(p,"OBS source (blank=current scene)","")
-        self.live_device=self.field(p,"Inference device (cpu/cuda)","cpu")
+        self.live_device=self.field(p,"Device (cpu/cuda/ov:NPU)","cpu")
+        self.hud_config=self.field(p,"Optional HUD JSON","","file")
         self.live_rate=self.field(p,"Samples per second","1")
         self.live_threshold=self.field(p,"Candidate threshold","0.66")
         self.live_post=self.field(p,"Post-roll seconds","3")
@@ -460,7 +465,7 @@ class App(tk.Tk):
             return
         self.monitor.start(self.obs_password.get(),self.live_source.get(),self.live_game.get(),
                            self.checkpoint.get(),self.arch.get(),self.live_device.get(),float(self.live_rate.get()),
-                           float(self.live_threshold.get()),float(self.live_post.get()),float(self.live_cooldown.get()))
+                           float(self.live_threshold.get()),float(self.live_post.get()),float(self.live_cooldown.get()),self.hud_config.get())
 
     def cinematic_page(self):
         p=self.page("Anime film","Generate complete short multi-shot anime films with a built-in local Wan VACE graph. Install models in ComfyUI first.")
@@ -498,13 +503,14 @@ class App(tk.Tk):
         sidecar=source.with_suffix(".json")
         clips=list(self.highlights)
         cp,arch=self.checkpoint.get(),self.arch.get()
+        device,audio=self.live_device.get(),self.audio_evidence.get()
         event=None
         if sidecar.is_file():
             try:
                 meta=json.loads(sidecar.read_text(encoding="utf-8"))
                 if meta.get("game") in profiles.PROFILES:
                     game=meta["game"]
-                    if meta.get("detection")=="zero-shot CLIP candidate":
+                    if meta.get("detection") in ("zero-shot CLIP candidate","HUD template candidate"):
                         event=meta.get("candidate_event")
             except (ValueError,OSError):
                 pass
@@ -514,7 +520,7 @@ class App(tk.Tk):
         if not messagebox.askyesno("Generate anime film","Run local video diffusion after closing or pausing gameplay and stopping OBS capture?"):
             return
         def process():
-            hs=clips or core.analyze(source,count,1,cp,arch,progress=lambda msg:self.events.put(("progress",None,msg)),game=game)
+            hs=clips or core.analyze(source,count,1,cp,arch,device,progress=lambda msg:self.events.put(("progress",None,msg)),game=game,audio=audio)
             if event:
                 hs=[core.Highlight(h.start,h.end,h.score,event) for h in hs]
             manifest=cinematic.new_job(source,game,hs,inp,out,style,*models,max_shots=count)
