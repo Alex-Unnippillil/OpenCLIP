@@ -1,0 +1,48 @@
+# OpenCLIP Gaming Studio (initial implementation)
+
+Independent Windows desktop application for local gaming/media workflows. No Lenovo code, artwork, model weights, signed binaries or private APIs are included. No account, hosted backend, telemetry upload or cloud inference is required by the application. Third-party model software/custom nodes must be reviewed independently; the app is not an outbound network sandbox.
+
+## Install and start (Windows 11)
+1. Install Python 3.12 (including Tcl/Tk), Git and FFmpeg with ffprobe on PATH.
+2. Clone this repository and change into the studio directory.
+3. Run PowerShell: `powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\launch.ps1`.
+4. Subsequent offline starts: double-click start.cmd (does not install dependencies).
+5. For tests: `.\.venv\Scripts\python.exe -m unittest -v`.
+
+The first dependency installation requires internet access unless you have a local wheelhouse. Media, settings and exports live in %LOCALAPPDATA%\OpenCLIP-Gaming-Studio. The source video is not overwritten.
+
+## Implemented features
+- Local game library and explicit EXE launch.
+- CPU, RAM, disk and NVIDIA GPU telemetry; active Windows power plan display; wallpaper setter.
+- User-initiated Windows desktop recording via FFmpeg gdigrab, CPU or NVENC encoding, optional named DirectShow audio input. Use OBS for robust fullscreen/HDR capture, system audio and replay buffering; import its completed recordings.
+- Local media library, import and preview in the default OS player.
+- Post-recording highlight candidates with OpenCV frame difference; optional semantic scoring using a trusted local OpenCLIP checkpoint; non-overlapping intervals and JSON metadata export.
+- Manual trimming, chronological montage, conventional style filters and 9:16 export.
+- ComfyUI local workflow submission for true video-to-video anime generation, status check.
+- Local Ollama text assistant.
+
+## Optional OpenCLIP analysis
+Install a CUDA-enabled PyTorch + torchvision build appropriate for your GPU from https://pytorch.org/get-started/locally/ inside the .venv, then run .\.venv\Scripts\python.exe -m pip install -r requirements-ai.txt. Obtain a trusted matching .safetensors OpenCLIP checkpoint separately, select it in Clip master, and enter its matching architecture (ViT-B-32, ViT-B-16, ViT-L-14, or ViT-B-32-quickgelu). Use the exact architecture from the model card; mismatched weights fail. With no checkpoint, the app clearly uses a frame-change heuristic instead of AI. Scores are ranking heuristics, not event probabilities. The sampling implementation seeks into recorded media; it is not a real-time game-specific classifier.
+
+## Anime video generation
+Install and run ComfyUI locally at 127.0.0.1:8188. Use a compatible local Wan VACE video-to-video workflow, such as the 1.3B model for an initial 16 GB GPU experiment. Model files, dependencies and control preprocessors are not bundled. Load an API-format graph in ComfyUI, verify it runs locally with a short clip, export it using Save (API Format), then replace the video loader filename value with the exact string __VIDEO__ and the positive prompt text with __PROMPT__. Choose a loader that reads from ComfyUI's input directory. Ensure the workflow has a video output/save node. The Studio copies the selected local source to that directory, substitutes the two placeholders, submits the graph and reads job history. Use ComfyUI to configure size, duration, seed, conditioning, output and model. Review custom nodes and do not use partner or remote API nodes. The app rejects obvious API/partner node names, but cannot guarantee arbitrary custom code is offline. Outputs are saved by the graph to ComfyUI's output location; import them into the Studio afterward.
+
+Suggested initial workflow: select a short 3–5 second clip, condition on source frames/depth/lineart as supported by your graph, generate a short anime shot, then import the result for assembly. Character consistency and audio alignment are not guaranteed. The Anime-inspired editing filter is explicitly NOT generative AI.
+
+## Local companion
+Install Ollama, download a local text model, and run its local server on port 11434. Enter the installed model name. No gameplay screen or microphone is automatically sent to it. It is a text assistant, not live coaching.
+
+## Limitations / parity
+This is an initial implementation, not a verified feature-complete replacement for Legion Space. OEM BIOS, fan curves, power limits, RGB/peripheral controls, driver updates, account/store/community features, integrated replay buffering, game-specific event detection, live screen-aware coaching, full nonlinear timeline editing, model training and automated cinematic multi-shot continuity are not implemented. No privileged Lenovo service is accessed. Capture may fail in exclusive fullscreen, HDR or protected content; use OBS instead. No prebuilt executable or bundled checkpoints. Windows GPU and ComfyUI execution require local acceptance testing. Unit tests cover pure functions only, not the complete device pipeline.
+
+## References
+- https://github.com/mlfoundations/open_clip
+- https://ffmpeg.org/ffmpeg-devices.html
+- https://github.com/Comfy-Org/ComfyUI
+- https://docs.comfy.org/development/comfyui-server/comms_routes
+- https://github.com/Wan-Video/Wan2.1
+- https://github.com/obsproject/obs-studio
+- https://github.com/ollama/ollama
+- https://github.com/opencv/opencv
+
+Review the respective dependency and model licenses before redistribution. No Lenovo affiliation.
