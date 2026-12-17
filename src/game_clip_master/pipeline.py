@@ -13,6 +13,7 @@ from PIL import Image
 from .buffer import SegmentRing
 from .capture import Frame, FrameCapturer
 from .capture.audio import AudioTrack
+from .controls import Controls, shortcut
 from .editor import save
 
 
@@ -36,11 +37,12 @@ class Settings:
 
 
 class Session:
-    def __init__(self, store, scorer, config):
+    def __init__(self, store, scorer, config, controls=None):
         self.store, self.scorer, self.config = store, scorer, config
         self.marks = deque(sorted(set(config.marks)))
         self.scores = 0
         self.clips = []
+        self.controls = controls or Controls()
 
     def decisions(self, result):
         sample, label = result
@@ -88,14 +90,18 @@ class Session:
     def scan(self, source, analyzer):
         media = source.media
         self.store.start(media.path)
-        for frame in source.frames():
-            for key, time in self.decisions(analyzer.sample(frame)):
-                self.record(
-                    key,
-                    media.path,
-                    max(0, time - self.config.pre),
-                    min(media.duration, time + self.config.post),
-                )
+        with closing(source.frames()) as frames:
+            for frame in frames:
+                if self.controls.stop.is_set():
+                    raise InterruptedError("Scan cancelled")
+                for key, time in self.decisions(analyzer.sample(frame)):
+                    self.record(
+                        key,
+                        media.path,
+                        max(0, time - self.config.pre),
+                        min(media.duration, time + self.config.post),
+                    )
+                self.controls.report(frame.time, self.scores, len(self.clips))
         for key, time in self.manual(media.duration):
             self.record(
                 key,
@@ -114,6 +120,7 @@ class Session:
         duration=None,
         max_width=1920,
         audio_device=None,
+        hotkey=False,
     ):
         if duration is not None and (not math.isfinite(duration) or duration <= 0):
             raise ValueError("Duration must be positive")
@@ -124,7 +131,9 @@ class Session:
         pending = None
         next_sample = 0.0
         with ExitStack() as stack:
-            stream = stack.enter_context(closing(source.frames()))
+            capture = stack.enter_context(ExitStack())
+            pressed = capture.enter_context(shortcut(hotkey))
+            stream = capture.enter_context(closing(source.frames()))
             first = next(stream, None)
             if first is None:
                 raise RuntimeError("No frames captured")
@@ -136,12 +145,14 @@ class Session:
                 self.store.folder, size, fps, self.config.pre, self.config.post, encoder
             )
             track = None
+            stack.enter_context(ring)
             if audio_device is not None:
-                track = stack.enter_context(
+                if audio_device < 0:
+                    raise ValueError("Select an explicit non-negative input device")
+                track = capture.enter_context(
                     AudioTrack(audio_device, ring.pre + ring.post + ring.lag + 5)
                 )
                 ring.audio = track
-            stack.enter_context(ring)
 
             previous = first.rgb
 
@@ -156,7 +167,9 @@ class Session:
 
             try:
                 for frame in chain([first], stream):
-                    if duration is not None and frame.time >= duration:
+                    if self.controls.stop.is_set() or (
+                        duration is not None and frame.time >= duration
+                    ):
                         break
                     index = round(frame.time * fps)
                     if index < ring.frames:
@@ -178,6 +191,9 @@ class Session:
                     previous = rgb
                     for key, when in self.manual(ring.duration):
                         ring.mark(key, when)
+                    if pressed() or self.controls.mark.is_set():
+                        self.controls.mark.clear()
+                        ring.mark(self.store.event(frame.time, "manual", 1.0), frame.time)
                     if pending is not None and pending.done():
                         consume(pending)
                         pending = None
@@ -187,12 +203,22 @@ class Session:
                         ) / self.config.sample_fps
                         if pending is None:
                             audio = track.energy if track else frame.audio
-                            pending = pool.submit(analyzer.sample, Frame(frame.time, rgb, audio))
+                            waveform, rate = frame.pcm, frame.rate
+                            if track and analyzer.audio_hook:
+                                waveform, rate = track.recent(2), track.rate
+                            pending = pool.submit(
+                                analyzer.sample, Frame(frame.time, rgb, audio, waveform, rate)
+                            )
                         else:
                             skipped += 1
+                        self.controls.report(
+                            ring.duration, self.scores, len(ring.pending) + len(ring.saved)
+                        )
             except KeyboardInterrupt:
                 # Finalize partial post-roll on a normal Ctrl+C.
                 pass
+            # Release the display, shortcut and input before waiting on inference or encoding.
+            capture.close()
             if pending is not None:
                 consume(pending)
             ring.finish()
@@ -200,6 +226,7 @@ class Session:
                 self.record(key, path, start, end, live=True)
         return self.finish() | {
             "encoder": ring.encoder,
+            "captured_seconds": ring.duration,
             "repeated_frames": repeated,
             "skipped_samples": skipped,
             "stale_samples": stale,

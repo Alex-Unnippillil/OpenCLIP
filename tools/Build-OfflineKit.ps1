@@ -1,0 +1,26 @@
+# Build on x64 Windows using Python 3.12. No recordings or models.
+[CmdletBinding()]
+param([Parameter(Mandatory=$true)][string]$Destination)
+$ErrorActionPreference = 'Stop'
+$kit = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Destination)
+if (Test-Path -LiteralPath $kit) { throw 'Choose an unused output directory.' }
+$wheels = Join-Path $kit 'wheels'
+$helpers = Join-Path $kit 'tools'
+[void](New-Item -Path $wheels -ItemType Directory)
+[void](New-Item -Path $helpers -ItemType Directory)
+Push-Location (Split-Path -Parent $PSScriptRoot)
+try {
+    python -m pip wheel --wheel-dir $wheels '.[capture-win,inspect,openvino]'
+    if ($LASTEXITCODE -ne 0) { throw 'Failed to build offline wheels.' }
+    Copy-Item -LiteralPath 'Game-Clip-Master.cmd','README.md' -Destination $kit
+    Copy-Item -LiteralPath 'docs' -Destination $kit -Recurse
+    foreach ($file in @('Install-Offline.ps1','Inventory.ps1','Inspect-LegionGamingAI.ps1',
+                          'Inspect-LegionModels.ps1','inspect_onnx.py','Scan-StudioRecording.ps1','doctor.py')) {
+        Copy-Item -LiteralPath (Join-Path 'tools' $file) -Destination $helpers
+    }
+    $hashes = foreach ($file in Get-ChildItem -LiteralPath $wheels -File) {
+        if ($file.Extension -ne '.whl') { throw 'Offline kits require wheel distributions.' }
+        [pscustomobject]@{Name=$file.Name; SHA256=(Get-FileHash -LiteralPath $file.FullName).Hash}
+    }
+    $hashes | ConvertTo-Json | Set-Content -Path (Join-Path $kit 'wheels.json') -Encoding UTF8
+} finally { Pop-Location }

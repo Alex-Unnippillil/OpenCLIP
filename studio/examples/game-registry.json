@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "games": [
+    {
+      "game": "League of Legends",
+      "executables": [
+        "League of Legends.exe"
+      ],
+      "source": "LoL Game Capture",
+      "checkpoint": "C:/models/lol-ov/manifest.json",
+      "device": "ov:NPU",
+      "architecture": "ViT-B-32",
+      "hud": "",
+      "classifier": "",
+      "program_scene": "LoL Scene",
+      "audio_input": "",
+      "settle_seconds": 30
+    },
+    {
+      "game": "Counter-Strike 2",
+      "executables": [
+        "cs2.exe"
+      ],
+      "source": "CS2 Game Capture",
+      "checkpoint": "C:/models/clip.safetensors",
+      "device": "cpu",
+      "architecture": "ViT-B-32",
+      "hud": "",
+      "classifier": "",
+      "program_scene": "CS2 Scene",
+      "audio_input": "",
+      "settle_seconds": 30
+    }
+  ]
+}

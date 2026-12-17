@@ -9,12 +9,13 @@ from . import Frame
 class VideoFile:
     """Decode only the sampling cadence. Audio blocks share the same start and time base."""
 
-    def __init__(self, path, fps=4, audio=False):
+    def __init__(self, path, fps=4, audio=False, waveform=False):
         self.media = probe(path)
         if not 2 <= fps <= 10:
             raise ValueError("Sampling must be 2–10 FPS")
         self.fps = fps
         self.audio = audio and self.media.audio
+        self.waveform = waveform
 
     def frames(self):
         m = self.media
@@ -61,20 +62,26 @@ class VideoFile:
                 )
             size = m.width * m.height * 3
             i = 0
+            history = np.empty(0, dtype=np.float32)
             while raw := video.read(size):
                 if len(raw) != size:
                     raise RuntimeError("Partial RGB frame from FFmpeg")
                 energy = None
+                wave = None
                 if self.audio:
                     count = round((i + 1) * 16000 / self.fps) - round(i * 16000 / self.fps)
                     pcm = np.frombuffer(audio.read(count * 4), dtype="<f4")
                     if pcm.size:
                         energy = min(1.0, float(np.sqrt(np.mean(pcm**2))) * 5)
+                        if self.waveform:
+                            history = np.concatenate([history, pcm])[-32000:]
+                            wave = history
                 if i / self.fps < m.duration:
                     yield Frame(
                         i / self.fps,
                         np.frombuffer(raw, np.uint8).reshape(m.height, m.width, 3),
                         energy,
+                        wave,
                     )
                 i += 1
             if not i:

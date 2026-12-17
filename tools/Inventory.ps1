@@ -1,4 +1,41 @@
 # Shared read-only collectors. Only Write-Report creates a file, always with CreateNew.
+function Resolve-InventoryPath {
+    param([Parameter(Mandatory=$true)][string]$Path)
+    # Check raw input before Test-Path or provider resolution can touch a share.
+    if ($Path -match '^[\\/]{2}' -or $Path -match '::' -or $Path -match '^[^:]{2,}:') {
+        throw 'Supply a local filesystem path.'
+    }
+    $full = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
+    if ($full -notmatch '^[A-Za-z]:\\[^:]*$') { throw 'Use a local Windows drive.' }
+    $drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($full))
+    if ($drive.DriveType -notin @('Fixed','Removable','Ram')) {
+        throw 'Network and non-local drives are unsupported.'
+    }
+    $ancestor = $drive.RootDirectory.FullName
+    foreach ($part in $full.Substring($ancestor.Length).Split('\')) {
+        if (!$part) { continue }
+        $ancestor = [IO.Path]::Combine($ancestor,$part)
+        if ([IO.Directory]::Exists($ancestor) -and
+            ([IO.File]::GetAttributes($ancestor) -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'Choose a directory without links or junctions.'
+        }
+    }
+    return $full
+}
+
+function Resolve-InventoryRoots {
+    param([string[]]$Roots, [string]$Output)
+    $destination = Resolve-InventoryPath $Output
+    foreach ($entry in $Roots) {
+        if (!$entry) { continue }
+        $root = Resolve-InventoryPath $entry
+        if ($destination.StartsWith($root.TrimEnd('\') + '\',[StringComparison]::OrdinalIgnoreCase)) {
+            throw 'Save the report outside all scanned folders.'
+        }
+        if ([IO.Directory]::Exists($root)) { $root }
+    }
+}
+
 function Get-LegionFiles {
     param([string[]]$Roots, [switch]$HashModels, [switch]$Signatures)
     $models = @('.onnx','.xml','.bin','.safetensors','.pt','.pth','.tflite','.engine',
@@ -55,7 +92,7 @@ function Get-LegionFiles {
 
 function Write-Report {
     param([string]$Path, [string]$Value)
-    $full = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
+    $full = Resolve-InventoryPath $Path
     $stream = [IO.File]::Open($full, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
     try {
         $bytes = [Text.UTF8Encoding]::new($false).GetBytes($Value)

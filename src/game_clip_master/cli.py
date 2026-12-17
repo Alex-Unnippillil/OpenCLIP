@@ -17,23 +17,33 @@ from .editor.render import render
 from .fusion import Scorer
 from .pipeline import Session, Settings
 from .storage import Store
-from .vision import Analyzer, Motion
+from .vision import Analyzer, Hud, Motion
+from .vision.clap import from_record
+from .vision.models import MODELS, VISION, inventory, prepare, resolve
 from .vision.openclip import OpenCLIP
 from .vision.openvino import OpenVINO, export_bundle
 
 HOME = Path(os.environ.get("LOCALAPPDATA", Path.home() / ".local" / "share")) / "GameClipMaster"
-MODELS = {"openclip": ("ViT-B-32", "openai"), "mobileclip2": ("MobileCLIP2-S0", "dfndr2b")}
 
 
 def parser():
     root = argparse.ArgumentParser(prog="gcm", description=__doc__)
     commands = root.add_subparsers(dest="command", required=True)
     health = commands.add_parser("doctor", help="Report capabilities as JSON")
+    desktop = commands.add_parser("desktop", help="Open the local replay and editing window")
+    history = commands.add_parser("history", help="List recent local sessions and exports")
+    history.add_argument("--limit", type=int, default=50)
+    models = commands.add_parser("models", help="List locally prepared models")
+    models.add_argument("--verify", action="store_true", help="Recompute checkpoint SHA-256")
     health.add_argument(
         "--require-target", action="store_true", help="Fail if CUDA target checks fail"
     )
     provision = commands.add_parser("prepare-model", help="Explicitly allow one model download")
     provision.add_argument("--model", choices=MODELS, default="openclip")
+    provision.add_argument(
+        "--checkpoint", type=Path, help="Register a local vision .safetensors file"
+    )
+    provision.add_argument("--sha256", help="Expected digest from a trusted source")
     export = commands.add_parser("export-openvino", help="Convert the cached OpenAI image encoder")
     export.add_argument("directory", type=Path)
     edit = commands.add_parser("render-edl", help="Render a validated edit list to a new MP4")
@@ -51,10 +61,24 @@ def parser():
     live.add_argument("--encoder", choices=(*NVENC, "libx264"), default="h264_nvenc")
     live.add_argument("--duration", type=float, help="Stop automatically after this many seconds")
     live.add_argument("--audio-device", type=int, help="Optional explicit sounddevice input index")
-    for sub in (file, live, edit):
+    live.add_argument("--hotkey", action="store_true", help="Ctrl+Alt+F8 marks the current moment")
+    for sub in (file, live, edit, desktop, history, models, provision, export, health):
         sub.add_argument("--home", type=Path, default=HOME, help="Session and database directory")
     for sub in (file, live):
-        sub.add_argument("--vision", choices=["motion", *MODELS, "openvino"], default="motion")
+        sub.add_argument("--vision", choices=["motion", *VISION, "openvino"], default="motion")
+        sub.add_argument(
+            "--clap", action="store_true", help="Score input sound with cached NaFlex CLAP"
+        )
+        sub.add_argument(
+            "--hud-region",
+            type=float,
+            nargs=4,
+            metavar=("LEFT", "TOP", "RIGHT", "BOTTOM"),
+            help="Normalized HUD rectangle to track for changes",
+        )
+        sub.add_argument(
+            "--hud-template", type=Path, help="Match the HUD rectangle to a local PNG or JPEG"
+        )
         sub.add_argument("--bundle", type=Path, help="OpenVINO bundle directory")
         sub.add_argument(
             "--device", choices=["cpu", "cuda"], default="cuda", help="OpenCLIP device"
@@ -89,14 +113,19 @@ def parser():
     return root
 
 
-def execute(args):
+def execute(args, controls=None):
+    if args.command == "doctor":
+        return doctor.report() | {"models": inventory(args.home)}
+    if args.command == "models":
+        return inventory(args.home, args.verify)
+    if args.command == "history":
+        with Store(args.home) as store:
+            return store.history(args.limit)
     doctor.require_single_runtime()
     if args.command == "prepare-model":
-        name, weights = MODELS[args.model]
-        OpenCLIP("cpu", name, weights, download=True)
-        return {"cached": name, "weights": weights}
+        return prepare(args.home, args.model, args.checkpoint, args.sha256)
     if args.command == "export-openvino":
-        export_bundle(OpenCLIP("cpu"), args.directory)
+        export_bundle(OpenCLIP.prepared(args.home, "openclip", "cpu"), args.directory)
         return {"bundle": str(args.directory)}
     if args.command == "render-edl":
         with Store(args.home) as store:
@@ -107,6 +136,11 @@ def execute(args):
     config = Settings(
         args.pre, args.post, args.sample_fps, args.output_fps, args.ratio, tuple(args.mark_at)
     )
+    if args.hud_template and not args.hud_region:
+        raise ValueError("A HUD template requires --hud-region")
+    hud = Hud(args.hud_region, args.hud_template) if args.hud_region else None
+    if args.command == "run-live" and args.clap and args.audio_device is None:
+        raise ValueError("Live CLAP requires an explicit --audio-device")
     scorer = Scorer(
         args.threshold, args.hysteresis, args.window, args.cooldown, args.dedup, args.weights
     )
@@ -119,11 +153,15 @@ def execute(args):
         elif args.vision == "motion":
             vision = Motion()
         else:
-            vision = OpenCLIP(args.device, *MODELS[args.vision])
-        analyzer = Analyzer(vision)
-        session = Session(stack.enter_context(Store(args.home)), scorer, config)
+            vision = OpenCLIP.prepared(args.home, args.vision, args.device)
+        sound = from_record(resolve(args.home, "clap"), args.device) if args.clap else None
+        analyzer = Analyzer(vision, audio_hook=sound, hud_hook=hud)
+        session = Session(stack.enter_context(Store(args.home)), scorer, config, controls)
         if args.command == "scan-file":
-            result = session.scan(VideoFile(args.source, args.sample_fps, args.audio), analyzer)
+            source = VideoFile(args.source, args.sample_fps, args.audio or args.clap, args.clap)
+            if args.clap and not source.audio:
+                raise ValueError("CLAP requires a recording with audio")
+            result = session.scan(source, analyzer)
         else:
             backend = DXCam if args.backend == "dxcam" else WindowsCapture
             result = session.live(
@@ -134,8 +172,13 @@ def execute(args):
                 args.duration,
                 args.width,
                 args.audio_device,
+                args.hotkey,
             )
         result["vision"] = args.vision
+        result["hud"] = bool(hud)
+        result["clap"] = args.clap
+        if args.vision in VISION:
+            result["device"] = args.device
         if isinstance(vision, OpenVINO):
             result.update(device=vision.device, fallbacks=vision.errors)
         return result
@@ -144,11 +187,15 @@ def execute(args):
 def main(argv=None):
     args = parser().parse_args(argv)
     try:
+        if args.command == "desktop":
+            from .desktop import launch
+
+            launch(args.home)
+            return 0
+        answer = execute(args)
+        print(json.dumps(answer, indent=2))
         if args.command == "doctor":
-            answer = doctor.report()
-            print(json.dumps(answer, indent=2))
             return int(args.require_target and not answer["target_ready"])
-        print(json.dumps(execute(args), indent=2))
         return 0
     except (
         RuntimeError,

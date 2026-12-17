@@ -4,6 +4,8 @@ import sqlite3
 from pathlib import Path
 from uuid import uuid4
 
+from ..media import local_path
+
 DDL = """
 CREATE TABLE IF NOT EXISTS sessions(
   id TEXT PRIMARY KEY, source TEXT NOT NULL, started_utc TEXT DEFAULT CURRENT_TIMESTAMP,
@@ -20,12 +22,14 @@ CREATE TABLE IF NOT EXISTS events(
 CREATE TABLE IF NOT EXISTS exports(
   id INTEGER PRIMARY KEY, project TEXT, path TEXT NOT NULL, created_utc TEXT DEFAULT CURRENT_TIMESTAMP
 );
+CREATE INDEX IF NOT EXISTS events_session ON events(session_id,time);
+CREATE INDEX IF NOT EXISTS exports_project ON exports(project);
 """
 
 
 class Store:
     def __init__(self, directory):
-        self.root = Path(directory).resolve()
+        self.root = local_path(local_path(directory).resolve())
         self.root.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(self.root / "clips.sqlite3", timeout=10)
         self.db.execute("PRAGMA foreign_keys=ON")
@@ -39,6 +43,32 @@ class Store:
         self.folder.mkdir(parents=True)
         self.db.execute("INSERT INTO sessions(id,source) VALUES(?,?)", (self.session, str(source)))
         self.db.commit()
+
+    def history(self, limit=50):
+        if not 1 <= limit <= 1000:
+            raise ValueError("Use a history limit between 1 and 1000")
+        rows = self.db.execute(
+            """SELECT id, started_utc, status, source,
+               (SELECT COUNT(*) FROM events WHERE session_id=s.id AND path IS NOT NULL) AS events,
+               (SELECT path FROM exports WHERE project=s.id ORDER BY id DESC LIMIT 1) AS latest
+               FROM sessions AS s ORDER BY started_utc DESC, rowid DESC LIMIT ?""",
+            (limit,),
+        )
+        result = []
+        for sid, started, status, source, count, latest in rows:
+            edl = self.root / "sessions" / sid / "highlights.edl.json"
+            result.append(
+                dict(
+                    session=sid,
+                    started_utc=started,
+                    status=status,
+                    source=source,
+                    events=count,
+                    latest=latest,
+                    edl=str(edl) if edl.is_file() else None,
+                )
+            )
+        return result
 
     def score(self, sample, label, decision):
         self.db.execute(

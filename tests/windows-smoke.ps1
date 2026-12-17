@@ -10,21 +10,30 @@ foreach ($script in (Get-ChildItem $tools -Filter '*.ps1')) {
 }
 $scratch = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString())
 [void](New-Item -ItemType Directory -Path $scratch)
-$inputFile = Join-Path $scratch 'dummy.onnx'
+$fixture = Join-Path $scratch 'synthetic installation'
+[void](New-Item -ItemType Directory -Path $fixture)
+$inputFile = Join-Path $fixture 'dummy.onnx'
 [IO.File]::WriteAllText($inputFile,'synthetic')
 $original = (Get-FileHash $inputFile).Hash
 $output = Join-Path $scratch 'report.json'
-& (Join-Path $tools 'Inspect-LegionModels.ps1') -Roots $scratch -Output $output -HashModels -Format Both
+& (Join-Path $tools 'Inspect-LegionModels.ps1') -Roots $fixture -Output $output -HashModels -Format Both
 $report = Get-Content $output -Raw | ConvertFrom-Json
 if ($report.Files[0].SHA256 -ne $original) { throw 'Model hashing failed' }
 if ((Import-Csv (Join-Path $scratch 'report.Files.csv')).SHA256 -ne $original) {
     throw 'Model CSV failed'
 }
 $failed = $false
-try { & (Join-Path $tools 'Inspect-LegionModels.ps1') -Roots $scratch -Output $output }
+try { & (Join-Path $tools 'Inspect-LegionModels.ps1') -Roots $fixture -Output $output }
 catch { $failed = $true }
 if (!$failed) { throw 'Unexpected report overwrite' }
-& (Join-Path $tools 'Inspect-LegionGamingAI.ps1') -Roots $scratch -Output (
+foreach ($unsafe in @((Join-Path $fixture 'report.json'), '\\invalid.example\share\report.json')) {
+    $rejected = $false
+    try { & (Join-Path $tools 'Inspect-LegionModels.ps1') -Roots $fixture -Output $unsafe }
+    catch { $rejected = $true }
+    if (!$rejected) { throw 'Unsafe destination accepted' }
+}
+if (@(Get-ChildItem $fixture -Force).Count -ne 1) { throw 'Unexpected file in installation' }
+& (Join-Path $tools 'Inspect-LegionGamingAI.ps1') -Roots $fixture -Output (
     Join-Path $scratch 'processes.json') -ProcessPattern '^NoSuchGameClipProcess$'
 if ((Get-FileHash $inputFile).Hash -ne $original) { throw 'Source file changed' }
 

@@ -1,8 +1,12 @@
-# OpenCLIP Gaming Studio
+# Game Clip Master and OpenCLIP Gaming Studio
 
 Independent, local-first Windows gaming and AI video workstation. Not affiliated with Lenovo or OpenCLIP maintainers. No proprietary Lenovo files, models or assets are redistributed.
 
-See `studio/README.md` for installation, feature status and limitations.
+**Windows 11 quick launch** — Install Python 3.12 x64 with Tcl/Tk and FFmpeg with ffprobe. From a source checkout run `.\tools\Install-GCM.ps1` in PowerShell. From the extracted **Game-Clip-Master-Windows-x64-Python312** GitHub Actions artifact run `.\tools\Install-Offline.ps1` instead. Use a fresh, writable local folder. The artifact includes the engine, Windows capture, OpenVINO and diagnostic wheels. It needs no package index. It excludes Python, FFmpeg, Studio and pretrained weights.
+
+Double-click **Game-Clip-Master.cmd**. Choose a local recording, enter a mark in seconds and click **Scan recording**. Preview the result, adjust the in and out points, and export an MP4. To try a live replay, use **Start replay**, **Mark now**, then **Stop**. Capture includes the entire selected monitor. An empty audio ID leaves live audio off. No model or account is required for motion detection.
+
+For the optional OBS, local assistant and video generation tools, see [Gaming Studio](studio/README.md) in the source checkout. Each desktop app has a separate environment.
 
 ## Game Clip Master
 
@@ -10,7 +14,9 @@ The [existing Studio](studio/README.md) provides the Windows desktop interface a
 
 | Goal | Start here |
 | --- | --- |
-| Verify an installation | [Windows setup](docs/windows.md) and `gcm doctor` |
+| Verify an installation | [Windows setup](docs/windows.md) and `gcm.exe doctor` |
+| Reopen a previous scan | Desktop **Sessions** or `gcm.exe history` |
+| Verify local AI checkpoints | Desktop **System** or `gcm.exe models --verify` |
 | Try a local recording | `gcm scan-file` and `gcm render-edl` |
 | Record an event | `gcm run-live` with a finite duration or Ctrl+C |
 | Inventory an existing Legion installation | [Read-only diagnostics](docs/diagnostics.md) |

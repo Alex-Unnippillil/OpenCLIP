@@ -31,8 +31,7 @@ foreach ($view in @('Registry64','Registry32')) {
         if ($base) { $base.Dispose() }
     }
 }
-$Roots = @($Roots | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Container) } |
-    ForEach-Object { (Get-Item -LiteralPath $_).FullName } | Sort-Object -Unique)
+$Roots = @(Resolve-InventoryRoots -Roots $Roots -Output $Output | Sort-Object -Unique)
 $all = @(Get-CimInstance Win32_Process -Property @('Name','ProcessId','ParentProcessId','ExecutablePath'))
 $parents = @(foreach ($p in $all) {
     $selected = $p.Name -match $ProcessPattern

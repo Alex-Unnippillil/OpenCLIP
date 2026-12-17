@@ -30,7 +30,11 @@ class AudioTrack:
             blocksize=960,
             callback=self.callback,
         )
-        self.stream.start()
+        try:
+            self.stream.start()
+        except BaseException:
+            self.stream.close()
+            raise
         return self
 
     def __exit__(self, *args):
@@ -51,8 +55,7 @@ class AudioTrack:
             ):
                 self.blocks.popleft()
 
-    def save(self, path, start, end):
-        first, last = round(start * self.rate), round(end * self.rate)
+    def _samples(self, first, last):
         with self.lock:
             blocks = list(self.blocks)
         pcm = bytearray((last - first) * 2)
@@ -60,6 +63,18 @@ class AudioTrack:
             a, b = max(first, pos), min(last, pos + len(block) // 2)
             if a < b:
                 pcm[2 * (a - first) : 2 * (b - first)] = block[2 * (a - pos) : 2 * (b - pos)]
+        return pcm
+
+    def recent(self, seconds):
+        with self.lock:
+            last = self.count
+        if not last:
+            return None
+        pcm = self._samples(max(0, last - round(seconds * self.rate)), last)
+        return np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768
+
+    def save(self, path, start, end):
+        pcm = self._samples(round(start * self.rate), round(end * self.rate))
         with wave.open(str(path), "wb") as out:
             out.setparams((1, 2, self.rate, 0, "NONE", "not compressed"))
             out.writeframes(pcm)

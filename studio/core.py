@@ -112,25 +112,44 @@ class ClipScorer:
         tokenizer = open_clip.get_tokenizer(architecture)
         with torch.inference_mode():
             self.text = torch.nn.functional.normalize(self.model.encode_text(tokenizer(self.labels).to(self.device)), dim=-1)
+    def _encode(self,rgb):
+        t=self.torch
+        im=self.transform(self.Image.fromarray(rgb)).unsqueeze(0).to(self.device)
+        return t.nn.functional.normalize(self.model.encode_image(im),dim=-1)[0]
+    def embedding(self,rgb):
+        with self.torch.inference_mode():
+            return self._encode(rgb).float().cpu().numpy()
     def score(self, rgb):
-        t = self.torch
-        with t.inference_mode():
-            im = self.transform(self.Image.fromarray(rgb)).unsqueeze(0).to(self.device)
-            vec = t.nn.functional.normalize(self.model.encode_image(im), dim=-1)
-            scores = (vec @ self.text.T)[0]
+        with self.torch.inference_mode():
+            scores = self._encode(rgb) @ self.text.T
             n = len(self.labels)-2
             best = int(scores[:n].argmax().item())
             margin = float((scores[best]-scores[n:].max()).item())
             return 1/(1+math.exp(-10*margin)), self.labels[best]
 
-def analyze(path, count=5, sample_fps=2.0, checkpoint="", architecture="ViT-B-32", device="auto", progress=lambda s: None):
+def make_scorer(checkpoint, architecture, device, labels, classifier="",game="Generic"):
+    if device.lower().startswith("ov:"):
+        from ov_backend import OVScorer
+        scorer=OVScorer(checkpoint,device.split(":",1)[1].upper(),labels)
+    else:
+        scorer=ClipScorer(checkpoint,architecture,device,labels)
+    if classifier:
+        from event_head import EventHead
+        return EventHead(scorer,classifier,checkpoint,architecture,game)
+    return scorer
+
+def analyze(path, count=5, sample_fps=2.0, checkpoint="", architecture="ViT-B-32", device="auto", progress=lambda s: None, game="Generic", audio=False, hud_config="", classifier=""):
     import cv2
     import numpy as np
     path = media_path(path)
     total = duration(path)
     if not 0.2 <= sample_fps <= 10 or not 1 <= count <= 100:
         raise ValueError("Sampling must be 0.2–10 FPS, count 1–100.")
-    clip = ClipScorer(checkpoint, architecture, device) if checkpoint else None
+    import profiles
+    clip = make_scorer(checkpoint, architecture, device, profiles.labels(game),classifier,game) if checkpoint else None
+    import evidence
+    hud = evidence.HUD(hud_config,game) if hud_config else None
+    audio_scores = evidence.audio_track(path,total) if audio else []
     cap = cv2.VideoCapture(str(path))
     if not cap.isOpened():
         raise RuntimeError("OpenCV could not decode the video.")
@@ -149,6 +168,12 @@ def analyze(path, count=5, sample_fps=2.0, checkpoint="", architecture="ViT-B-32
             if clip:
                 sem, label = clip.score(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
                 score = .35*motion + .65*sem
+            if len(audio_scores) and int(t*2)<len(audio_scores):
+                score=.85*score+.15*float(audio_scores[int(t*2)])
+            if hud:
+                match=hud.score(frame)
+                if match and match[0]>score:
+                    score,label=match
             samples.append((t, score, label))
             if i % 20 == 0:
                 progress(f"Analyzing {t:.1f} / {total:.1f} seconds")

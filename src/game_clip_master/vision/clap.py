@@ -1,6 +1,20 @@
 """A caller-supplied, local NaFlex CLAP model can score timestamped audio windows."""
 
 from . import similarity
+from .models import SOUNDS, dependencies
+
+
+def from_record(data, device):
+    api, torch = dependencies(device)
+    if tuple(data.get("prompts", ())) != SOUNDS:
+        raise ValueError("Refresh CLAP prompt tokens with prepare-model --model clap")
+    model, _, transform = api.create_model_and_transforms(
+        data["name"], pretrained=data["path"], weights_only=True, device=device
+    )
+    tokens = torch.tensor(data["tokens"], dtype=torch.long)
+    if tuple(tokens.shape) != (len(SOUNDS), 256):
+        raise ValueError("Unexpected CLAP prompt token shape")
+    return NaFlexCLAP(model, transform, tokens, SOUNDS, None, device)
 
 
 class NaFlexCLAP:
@@ -24,7 +38,12 @@ class NaFlexCLAP:
             self.text = model.encode_text(tokens.to(device), normalize=True).float().cpu().numpy()
 
     def __call__(self, frame):
-        waveform = self.audio_at(frame.time)
+        if self.audio_at:
+            waveform = self.audio_at(frame.time)
+        elif frame.pcm is not None and frame.pcm.size:
+            waveform = (self.torch.from_numpy(frame.pcm).unsqueeze(0), frame.rate)
+        else:
+            waveform = None
         if waveform is None:
             return None
         with self.torch.inference_mode():

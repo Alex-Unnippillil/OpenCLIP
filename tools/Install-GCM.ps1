@@ -8,6 +8,8 @@ param(
     [ValidateSet('3.11','3.12','3.13')][string]$PythonVersion = '3.12'
 )
 $ErrorActionPreference = 'Stop'
+$env:OPENVINO_TELEMETRY_OPTOUT = '1'
+$env:HF_HUB_DISABLE_TELEMETRY = '1'
 $root = Split-Path -Parent $PSScriptRoot
 $python = Join-Path $root '.venv-gcm\Scripts\python.exe'
 function Invoke-GcmPython {
@@ -22,7 +24,9 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "Install Python $PythonVersion x64 with the py launcher." }
     }
     $guard = @'
-import importlib.metadata as md, sys
+import importlib.metadata as md, sys, struct
+if struct.calcsize('P') != 8:
+    sys.exit('Install x64 Python and recreate the virtual environment.')
 names = {'onnxruntime', 'onnxruntime-gpu', 'onnxruntime-openvino'}
 active = {dist.name.lower().replace('_', '-') for dist in md.distributions()} & names
 requested = dict(cpu='onnxruntime', gpu='onnxruntime-gpu', openvino='onnxruntime-openvino').get(sys.argv[1])

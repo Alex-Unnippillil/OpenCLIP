@@ -17,9 +17,18 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m compileall -q .
-      - run: python -m unittest -v
       - run: python -m pip install -r requirements.txt
+      - run: python -m compileall -q .
+      - name: Install FFmpeg for media smoke tests
+        run: choco install ffmpeg -y --no-progress
+      - name: Verify FFmpeg and run tests
+        shell: pwsh
+        run: |
+          $env:Path += ";C:\\ProgramData\\chocolatey\\bin"
+          ffmpeg -version
+          if ($LASTEXITCODE -ne 0) { throw "FFmpeg unavailable" }
+          python -m unittest -v
+          if ($LASTEXITCODE -ne 0) { throw "Tests failed" }
       - run: python -m pip install pyinstaller
       - run: python -m PyInstaller --noconfirm --onedir --windowed --name OpenCLIP-Gaming-Studio --collect-all cv2 app.py
       - uses: actions/upload-artifact@v4
@@ -27,3 +36,16 @@ jobs:
           name: OpenCLIP-Gaming-Studio-Windows-base
           path: studio/dist/OpenCLIP-Gaming-Studio/
           if-no-files-found: error
+
+  openvino-cpu:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: studio
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements-ov.txt
+      - run: python -m unittest -v test_ov_runtime

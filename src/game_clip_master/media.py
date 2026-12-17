@@ -2,6 +2,8 @@
 
 import json
 import math
+import os
+import re
 import subprocess
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -11,6 +13,22 @@ from tempfile import TemporaryFile
 FFMPEG = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-n"]
 LOCAL = ["-protocol_whitelist", "file,pipe"]
 VIDEO = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v", ".ts"}
+
+
+def local_path(value):
+    """Reject UNC, device, URL, stream and drive-relative paths before touching disk."""
+    raw = os.fspath(value).replace("\\", "/")
+    tail = raw[2:] if re.match(r"^[a-zA-Z]:/", raw) else raw
+    if not raw.strip() or raw.startswith("//") or ":" in tail or "\0" in raw:
+        raise ValueError("Use a local filesystem path")
+    path = Path(value)
+    if os.name == "nt":
+        import ctypes
+
+        drive = path.absolute().anchor
+        if ctypes.windll.kernel32.GetDriveTypeW(drive) == 4:
+            raise ValueError("Network drives are not supported")
+    return path
 
 
 @dataclass(frozen=True)
@@ -30,7 +48,7 @@ def run(args, timeout=600):
 
 
 def probe(source: Path) -> Media:
-    path = Path(source).resolve(strict=True)
+    path = local_path(local_path(source).resolve(strict=True))
     if path.suffix.lower() not in VIDEO or not path.is_file():
         raise ValueError(f"Expected a local video file: {path}")
     data = json.loads(

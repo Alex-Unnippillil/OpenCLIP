@@ -45,6 +45,36 @@ class Motion:
         return min(1.0, float(delta) / 48), "motion"
 
 
+class Hud:
+    """Measure change or compare a reference inside a normalized HUD rectangle."""
+
+    def __init__(self, region, template=None):
+        left, top, right, bottom = region
+        if not (0 <= left < right <= 1 and 0 <= top < bottom <= 1):
+            raise ValueError("HUD bounds must be ordered fractions in [0, 1]")
+        self.region = region
+        self.motion = Motion()
+        self.reference = None
+        if template:
+            from ..media import local_path
+
+            with Image.open(local_path(template), formats=("PNG", "JPEG")) as image:
+                self.reference = self.pixels(image)
+
+    @staticmethod
+    def pixels(image):
+        return np.asarray(image.convert("RGB").resize((96, 32)), dtype=np.float32)
+
+    def __call__(self, frame):
+        h, w = frame.rgb.shape[:2]
+        x, y, right, bottom = self.region
+        crop = frame.rgb[int(y * h) : math.ceil(bottom * h), int(x * w) : math.ceil(right * w)]
+        if self.reference is None:
+            return self.motion.score(crop)[0]
+        error = np.abs(self.pixels(Image.fromarray(crop)) - self.reference).mean()
+        return max(0, 1 - float(error) / 96)
+
+
 @dataclass
 class Analyzer:
     """Hooks receive the same Frame. Return a [0,1] score or None when unavailable."""

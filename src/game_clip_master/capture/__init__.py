@@ -12,6 +12,8 @@ class Frame:
     time: float
     rgb: np.ndarray
     audio: float | None = None
+    pcm: np.ndarray | None = None
+    rate: int = 16000
 
 
 class FrameCapturer(Protocol):

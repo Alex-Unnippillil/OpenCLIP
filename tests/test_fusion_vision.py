@@ -8,7 +8,7 @@ import pytest
 
 from game_clip_master.capture import Frame
 from game_clip_master.fusion import Scorer, Signals
-from game_clip_master.vision import Analyzer, Motion
+from game_clip_master.vision import Analyzer, Motion, models
 from game_clip_master.vision import openclip as clip
 from game_clip_master.vision import openvino as engine
 
@@ -78,7 +78,7 @@ def test_openclip_caches_prompts_and_uses_keywords(monkeypatch):
     monkeypatch.setenv("HF_HUB_OFFLINE", "1")
     monkeypatch.setenv("HF_HUB_DISABLE_TELEMETRY", "1")
     monkeypatch.setattr(
-        clip, "version", lambda name: "4.2.1" if name == "open_clip_torch" else "2.15.0"
+        models, "version", lambda name: "4.2.1" if name == "open_clip_torch" else "2.15.0"
     )
 
     class Model:
@@ -95,8 +95,9 @@ def test_openclip_caches_prompts_and_uses_keywords(monkeypatch):
             calls.append("image")
             return Tensor([[1, 0]])
 
-    def create(name, *, pretrained, device, weights_only, force_naflex_vision):
-        assert name == "ViT-B-32" and pretrained == "openai" and weights_only
+    def create(name, *, pretrained, device, weights_only, force_naflex_vision, **kwargs):
+        assert name == "ViT-B-32" and pretrained == "test.safetensors" and weights_only
+        assert kwargs["force_quick_gelu"]
         return Model(), None, lambda img: Tensor([1])
 
     monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(inference_mode=nullcontext))
@@ -104,11 +105,14 @@ def test_openclip_caches_prompts_and_uses_keywords(monkeypatch):
         sys.modules,
         "open_clip",
         SimpleNamespace(
+            get_pretrained_cfg=lambda *a: dict(
+                mean=[], std=[], interpolation="bicubic", resize_mode="shortest", quick_gelu=True
+            ),
             get_tokenizer=lambda name: lambda strings: Tensor([1]),
             create_model_and_transforms=create,
         ),
     )
-    model = clip.OpenCLIP("cpu", prompts=["win", "loss", "idle"])
+    model = clip.OpenCLIP("cpu", checkpoint="test.safetensors", prompts=["win", "loss", "idle"])
     for _ in range(2):
         value, label = model.score(np.zeros((8, 8, 3), dtype=np.uint8))
         assert value > 0.99 and label == "win"

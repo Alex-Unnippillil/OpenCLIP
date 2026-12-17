@@ -8,13 +8,14 @@ import json
 import multiprocessing as mp
 import os
 import sys
-from pathlib import Path
 
 import numpy as np
 from PIL import Image
 
 from ..drivers import intel_npu_driver
+from ..media import local_path
 from . import similarity
+from .models import digest
 
 
 def export_bundle(clip, destination):
@@ -23,12 +24,16 @@ def export_bundle(clip, destination):
 
     if (clip.name, clip.weights, clip.device, clip.naflex) != ("ViT-B-32", "openai", "cpu", False):
         raise ValueError("Export requires a CPU OpenAI ViT-B-32 with fixed image size")
-    directory = Path(destination)
+    directory = local_path(destination)
     directory.mkdir(parents=True, exist_ok=False)
     example = clip.torch.zeros(1, 3, 224, 224)
     model = ov.convert_model(clip.model.visual, example_input=example, input=[1, 3, 224, 224])
     ov.save_model(model, directory / "vision.xml")
-    payload = {"prompts": clip.prompts, "text": clip.text.tolist()}
+    payload = {
+        "prompts": clip.prompts,
+        "text": clip.text.tolist(),
+        "sha256": {name: digest(directory / name) for name in ("vision.xml", "vision.bin")},
+    }
     (directory / "text.json").write_text(json.dumps(payload), encoding="utf-8")
 
 
@@ -99,10 +104,24 @@ def available_devices():
 
 class OpenVINO:
     def __init__(self, directory):
-        self.path = Path(directory) / "vision.xml"
-        manifest = json.loads((Path(directory) / "text.json").read_text(encoding="utf-8"))
+        directory = local_path(directory)
+        self.path = directory / "vision.xml"
+        manifest = json.loads((directory / "text.json").read_text(encoding="utf-8"))
+        if "sha256" in manifest:
+            for name in ("vision.xml", "vision.bin"):
+                if digest(directory / name) != manifest["sha256"].get(name):
+                    raise ValueError(f"OpenVINO bundle has changed: {name}")
         self.text = np.asarray(manifest["text"], dtype=np.float32)
         self.prompts = manifest["prompts"]
+        if (
+            self.text.ndim != 2
+            or self.text.shape[0] != len(self.prompts)
+            or len(self.prompts) < 3
+            or not self.text.shape[1]
+            or not np.isfinite(self.text).all()
+            or not all(isinstance(p, str) and p.strip() for p in self.prompts)
+        ):
+            raise ValueError("Invalid OpenVINO text vectors or prompts")
         self.driver = intel_npu_driver()
         self.errors = {}
         self.device = self.worker = None
@@ -128,7 +147,10 @@ class OpenVINO:
                     self.worker = Worker(self.path, self.device)
                     self.worker.receive(120)
                 self.worker.pipe.send(tensor)
-                return self.worker.receive(10)
+                vector = self.worker.receive(10)
+                if vector.shape != (1, self.text.shape[1]) or not np.isfinite(vector).all():
+                    raise RuntimeError("Vision output does not match the text embeddings")
+                return vector
             except (RuntimeError, EOFError, OSError) as exc:
                 self.errors[self.device] = f"{type(exc).__name__}: {exc}"
                 self.close()

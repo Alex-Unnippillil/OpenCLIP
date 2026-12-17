@@ -9,6 +9,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Inventory.ps1')
+$Roots = @(Resolve-InventoryRoots -Roots $Roots -Output $Output | Sort-Object -Unique)
+if (!$Roots.Count) { throw 'No existing local installation folders were supplied.' }
 $report = [pscustomobject]@{
     CollectedUTC = (Get-Date).ToUniversalTime().ToString('o')
     Roots = $Roots

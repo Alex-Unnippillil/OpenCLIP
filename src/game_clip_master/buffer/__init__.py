@@ -107,7 +107,9 @@ class SegmentRing:
     def mark(self, key, time):
         if not math.isfinite(time) or not 0 <= time < self.duration:
             raise ValueError("Event is outside captured time")
-        start = max(0, round((time - self.pre) * self.fps) / self.fps)
+        # Include the frame containing a fractional mark, even at the end of capture.
+        start_frame = math.floor((time - self.pre) * self.fps + 1e-8)
+        start = max(0, min(start_frame, self.frames - 1) / self.fps)
         if start < self.oldest:
             raise ValueError("Event is older than retained history")
         end = max(

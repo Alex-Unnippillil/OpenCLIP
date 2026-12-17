@@ -1,14 +1,17 @@
 """Normalize clips independently to keep decoder memory bounded on long timelines."""
 
+import os
+import shutil
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from ..media import FFMPEG, LOCAL, probe, run
+from ..media import FFMPEG, LOCAL, local_path, probe, run
 from . import load
 
 
 def render(edl_path, output, short_side=1080):
-    edl_path, output = Path(edl_path).resolve(), Path(output).resolve()
+    edl_path = local_path(local_path(edl_path).resolve())
+    output = local_path(local_path(output).resolve())
     edl = load(edl_path)
     if output.suffix.lower() != ".mp4" or output.exists():
         raise ValueError("Supply a new .mp4 output path")
@@ -74,6 +77,7 @@ def render(edl_path, output, short_side=1080):
             names.append(f"file '{part.name}'\n")
         manifest = folder / "parts.txt"
         manifest.write_text("".join(names), encoding="ascii")
+        completed = folder / "finished.mp4"
         run(
             [
                 *FFMPEG,
@@ -89,8 +93,26 @@ def render(edl_path, output, short_side=1080):
                 "aac",
                 "-movflags",
                 "+faststart",
-                str(output),
+                str(completed),
             ],
             3600,
         )
+        result = probe(completed)
+        expected = sum(c["end"] - c["start"] for c in edl["clips"])
+        if abs(result.duration - expected) > len(edl["clips"]) / fps + 0.05:
+            raise RuntimeError("Rendered duration differs from the edit list")
+        # Publish only a complete export, without a race that could overwrite a file.
+        try:
+            os.link(completed, output)
+        except FileExistsError:
+            raise
+        except OSError:
+            # exFAT has no hard links. Exclusive creation still protects existing files.
+            with completed.open("rb") as src, output.open("xb") as dst:
+                try:
+                    shutil.copyfileobj(src, dst)
+                except BaseException:
+                    dst.close()
+                    output.unlink(missing_ok=True)
+                    raise
     return edl["project"]

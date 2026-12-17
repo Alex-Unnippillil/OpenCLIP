@@ -11,6 +11,10 @@ from tkinter import ttk, filedialog, messagebox
 from pathlib import Path
 import core
 import obs_control
+import live
+import profiles
+import cinematic
+import vision_companion
 
 class App(tk.Tk):
     def __init__(self):
@@ -43,6 +47,8 @@ class App(tk.Tk):
         self.anime()
         self.companion()
         self.obs_page()
+        self.live_page()
+        self.cinematic_page()
         ttk.Label(self, textvariable=self.status, padding=12).pack(fill="x")
         self.after(100, self.poll)
         self.protocol("WM_DELETE_WINDOW", self.close)
@@ -123,6 +129,11 @@ class App(tk.Tk):
                 kind, callback, data = self.events.get_nowait()
             except queue.Empty:
                 break
+            if kind == "live":
+                self.live_status.set(data)
+                if data.startswith("Replay saved:"):
+                    self.refresh_library()
+                continue
             if kind == "progress":
                 self.status.set(data)
                 continue
@@ -212,8 +223,8 @@ class App(tk.Tk):
         return self.paths[sel[0]]
 
     def start_record(self):
-        if self.busy:
-            raise RuntimeError("Finish the current processing job before recording.")
+        if self.busy or self.monitor.running:
+            raise RuntimeError("Finish the current job and stop live AI before recording.")
         if messagebox.askyesno("Screen recording", "Capture your desktop, potentially including private information?"):
             path = self.recorder.start(int(self.fps.get()),self.encoder.get(),self.audio.get())
             self.status.set("Recording: "+path.name)
@@ -227,8 +238,10 @@ class App(tk.Tk):
         if self.auto_montage.get():
             n,f,cp,a=int(self.count.get()),float(self.sample.get()),self.checkpoint.get(),self.arch.get()
             s,v=self.style.get(),self.vertical.get()
+            game=self.live_game.get()
+            device,audio,hud,clf=self.live_device.get(),self.audio_evidence.get(),self.hud_config.get(),self.event_classifier.get()
             def process():
-                hs=core.analyze(p,n,f,cp,a,progress=lambda msg:self.events.put(("progress",None,msg)))
+                hs=core.analyze(p,n,f,cp,a,device,progress=lambda msg:self.events.put(("progress",None,msg)),game=game,audio=audio,hud_config=hud,classifier=clf)
                 return hs,core.montage(p,hs,s,v)
             def done(result):
                 hs,out=result
@@ -246,7 +259,9 @@ class App(tk.Tk):
         self.source_label = tk.StringVar(value="No video selected")
         ttk.Label(p,textvariable=self.source_label,wraplength=900).pack(anchor="w")
         self.buttons(p,[("Choose source",self.choose_source),("Preview source",lambda:self.open_path(self.get_source()))])
-        self.checkpoint = self.field(p,"Optional CLIP checkpoint","","file")
+        self.checkpoint = self.field(p,"CLIP weights / OV manifest","","file")
+        self.audio_evidence=tk.BooleanVar(value=True)
+        ttk.Checkbutton(p,text="Use recorded audio loudness as supplemental evidence",variable=self.audio_evidence).pack(anchor="w")
         self.arch = self.field(p,"CLIP architecture","ViT-B-32")
         self.count = self.field(p,"Maximum highlights","5")
         self.sample = self.field(p,"Analysis FPS","2")
@@ -271,6 +286,38 @@ class App(tk.Tk):
         ttk.Combobox(r,textvariable=self.style,values=list(core.STYLES),state="readonly",width=25).pack(side="left",padx=8)
         ttk.Checkbutton(r,text="Vertical 9:16",variable=self.vertical).pack(side="left")
         self.buttons(p,[("Export interval",self.export),("Export montage",self.export_montage),("Save highlight JSON",self.save_highlights)])
+        self.buttons(p,[("Add interval",lambda:self.edit_timeline("add")),("Update selected",lambda:self.edit_timeline("update")),("Remove",lambda:self.edit_timeline("remove")),("Move up",lambda:self.edit_timeline("up")),("Move down",lambda:self.edit_timeline("down"))])
+
+    def edit_timeline(self,action):
+        if self.busy:
+            raise RuntimeError("Finish the active job first.")
+        source=self.get_source()
+        sel=self.tree.selection()
+        index=int(sel[0]) if sel else None
+        if action in ("add","update"):
+            if action=="update" and index is None:
+                raise ValueError("Select a clip first.")
+            a,b=core.bounds(float(self.start.get()),float(self.end.get()),core.duration(source))
+            if action=="add":
+                self.highlights.append(core.Highlight(a,b,1.0,"manual interval"))
+                index=len(self.highlights)-1
+            else:
+                old=self.highlights[index]
+                self.highlights[index]=core.Highlight(a,b,old.score,old.label)
+        else:
+            if index is None:
+                raise ValueError("Select a clip first.")
+            if action=="remove":
+                self.highlights.pop(index)
+                index=min(index,len(self.highlights)-1)
+            else:
+                target=index+(-1 if action=="up" else 1)
+                if 0<=target<len(self.highlights):
+                    self.highlights[index],self.highlights[target]=self.highlights[target],self.highlights[index]
+                    index=target
+        self.render_highlights()
+        if index is not None and index>=0 and index<len(self.highlights):
+            self.tree.selection_set(str(index))
 
     def choose_source(self):
         p = filedialog.askopenfilename(filetypes=[("Video","*.mp4 *.mkv *.mov *.avi *.webm")])
@@ -292,14 +339,16 @@ class App(tk.Tk):
         return self.source
 
     def processing_allowed(self):
-        if self.recorder.proc is not None:
-            raise RuntimeError("Stop desktop capture before running expensive processing.")
+        if self.recorder.proc is not None or self.monitor.running:
+            raise RuntimeError("Stop desktop capture and live recognition before running expensive processing.")
 
     def analyze(self):
         self.processing_allowed()
         p=self.get_source()
         n,f,cp,a=int(self.count.get()),float(self.sample.get()),self.checkpoint.get(),self.arch.get()
-        self.work(lambda:core.analyze(p,n,f,cp,a,progress=lambda msg:self.events.put(("progress",None,msg))),self.analysis_done)
+        game=self.live_game.get()
+        device,audio,hud,clf=self.live_device.get(),self.audio_evidence.get(),self.hud_config.get(),self.event_classifier.get()
+        self.work(lambda:core.analyze(p,n,f,cp,a,device,progress=lambda msg:self.events.put(("progress",None,msg)),game=game,audio=audio,hud_config=hud,classifier=clf),self.analysis_done)
 
     def analysis_done(self,x):
         self.highlights=x
@@ -374,12 +423,21 @@ class App(tk.Tk):
         self.ollama=self.field(p,"Ollama model name","")
         self.question=self.field(p,"Question","")
         self.answer=self.text(p)
-        self.buttons(p,[("Ask local assistant",self.ask)])
+        self.buttons(p,[("Ask local assistant",self.ask),("Ask about selected clip frame",self.ask_vision)])
 
     def ask(self):
         self.processing_allowed()
         m,q=self.ollama.get(),self.question.get()
         self.work(lambda:core.ask_companion(m,q),lambda x:self.write(self.answer,x))
+
+    def ask_vision(self):
+        self.processing_allowed()
+        m,q=self.ollama.get(),self.question.get()
+        source=self.get_source()
+        timestamp=float(self.start.get())
+        if not messagebox.askyesno("Local vision","Send a single frame from the selected clip to your local Ollama vision model?"):
+            return
+        self.work(lambda:vision_companion.ask(m,q,source,timestamp),lambda x:self.write(self.answer,x))
 
     def obs_page(self):
         p=self.page("OBS capture","Control a locally configured OBS Studio WebSocket v5 server. Configure scenes, audio and replay duration inside OBS first.")
@@ -399,6 +457,8 @@ class App(tk.Tk):
     def obs_action(self,action):
         if self.recorder.proc is not None:
             raise RuntimeError("Stop the built-in capture before controlling OBS.")
+        if self.monitor.running and action!="status":
+            raise RuntimeError("Stop live AI before changing OBS recording or replay state.")
         if action in ("start_record","start_replay") and not messagebox.askyesno("OBS capture","Start capturing the configured OBS scene?"):
             return
         password=self.obs_password.get()
@@ -416,7 +476,131 @@ class App(tk.Tk):
                 self.write(self.obs_result,json.dumps(result,indent=2))
         self.work(run,done)
 
+    def live_page(self):
+        p=self.page("Live AI","Sample a configured OBS game source with local CLIP and save replay candidates automatically. Start the OBS replay buffer first.")
+        self.live_game=tk.StringVar(value="League of Legends")
+        ttk.Combobox(p,textvariable=self.live_game,values=list(profiles.PROFILES),state="readonly").pack(fill="x",pady=5)
+        self.auto_game=tk.BooleanVar(value=False)
+        self.adaptive_live=tk.BooleanVar(value=True)
+        ttk.Checkbutton(p,text="Automatically identify foreground game from registry",variable=self.auto_game).pack(anchor="w")
+        self.game_registry=self.field(p,"Game registry JSON","","file")
+        ttk.Checkbutton(p,text="Adaptive sampling (OBS/CPU pressure)",variable=self.adaptive_live).pack(anchor="w")
+        self.live_source=self.field(p,"OBS source (blank=current scene)","")
+        self.live_device=self.field(p,"Device (cpu/cuda/ov:NPU)","cpu")
+        self.hud_config=self.field(p,"Optional HUD JSON","","file")
+        self.event_classifier=self.field(p,"Trained event head (NPZ)","","file")
+        self.live_audio=self.field(p,"OBS audio input (optional)","")
+        self.live_rate=self.field(p,"Samples per second","1")
+        self.live_threshold=self.field(p,"Candidate threshold","0.66")
+        self.live_post=self.field(p,"Post-roll seconds","3")
+        self.live_cooldown=self.field(p,"Cooldown seconds","25")
+        self.live_status=tk.StringVar(value="Stopped. Configure checkpoint in Clip master.")
+        ttk.Label(p,textvariable=self.live_status,wraplength=850).pack(fill="x",pady=8)
+        self.monitor=live.Monitor(lambda msg:self.events.put(("live",None,msg)))
+        self.buttons(p,[("Start live AI",self.start_live),("Stop live AI",self.monitor.stop)])
+
+    def start_live(self):
+        if self.busy or self.recorder.proc is not None:
+            raise RuntimeError("Stop active Studio jobs or built-in recording first.")
+        if not messagebox.askyesno("Live recognition","Analyze the selected OBS source and automatically save replay clips locally?"):
+            return
+        registry=self.game_registry.get() if self.auto_game.get() else ""
+        if self.auto_game.get() and not registry:
+            raise ValueError("Select a game registry JSON for automatic mode.")
+        self.monitor.start(self.obs_password.get(),self.live_source.get(),self.live_game.get(),
+                           self.checkpoint.get(),self.arch.get(),self.live_device.get(),float(self.live_rate.get()),
+                           float(self.live_threshold.get()),float(self.live_post.get()),float(self.live_cooldown.get()),self.hud_config.get(),self.event_classifier.get(),registry,self.adaptive_live.get(),self.live_audio.get() if not registry else "")
+
+    def cinematic_page(self):
+        p=self.page("Anime film","Generate complete short multi-shot anime films with a built-in local Wan VACE graph. Install models in ComfyUI first.")
+        self.film_game=tk.StringVar(value="League of Legends")
+        ttk.Combobox(p,textvariable=self.film_game,values=list(profiles.PROFILES),state="readonly").pack(fill="x",pady=5)
+        self.film_input=self.field(p,"ComfyUI input directory","","dir")
+        self.film_output=self.field(p,"ComfyUI output directory","","dir")
+        self.film_unet=self.field(p,"VACE diffusion model","wan2.1_vace_1.3B_fp16.safetensors")
+        self.film_encoder=self.field(p,"Text encoder","umt5_xxl_fp8_e4m3fn_scaled.safetensors")
+        self.film_vae=self.field(p,"VAE","wan_2.1_vae.safetensors")
+        self.film_style=self.field(p,"Art direction","Cinematic hand-drawn fantasy anime")
+        self.film_reference=self.field(p,"Reference image (optional)","","file")
+        self.film_lora=self.field(p,"Compatible LoRA (optional)","")
+        self.film_strength=self.field(p,"LoRA strength","0.75")
+        self.film_control=self.field(p,"Control (canny/source)","canny")
+        self.film_director=self.field(p,"Ollama vision director","")
+        self.film_count=self.field(p,"Maximum shots","3")
+        self.film_status=tk.StringVar(value="Select a video and optionally analyze highlights in Clip master.")
+        ttk.Label(p,textvariable=self.film_status,wraplength=850).pack(fill="x",pady=8)
+        self.buttons(p,[("Generate film",self.start_film),("Process live replay queue",self.batch_films),("Resume job.json",self.resume_film)])
+
+    def film_options(self):
+        return {"reference":self.film_reference.get(),"lora":self.film_lora.get(),
+                "strength":float(self.film_strength.get()),"control":self.film_control.get(),
+                "director_model":self.film_director.get()}
+
+    def batch_films(self):
+        self.processing_allowed()
+        inp,out,style=self.film_input.get(),self.film_output.get(),self.film_style.get()
+        models=(self.film_unet.get(),self.film_encoder.get(),self.film_vae.get())
+        options=self.film_options()
+        if not messagebox.askyesno("Process replay queue","Process up to ten pending live replays into local anime films? Stop OBS capture and gameplay first."):
+            return
+        def process():
+            return cinematic.batch_replays(inp,out,style,models,lambda msg:self.events.put(("progress",None,msg)),**options)
+        def done(paths):
+            self.refresh_library()
+            self.film_status.set(f"Completed {len(paths)} pending replay films. See export folder.")
+        self.work(process,done)
+
+    def start_film(self):
+        self.processing_allowed()
+        source=self.get_source()
+        game=self.film_game.get()
+        # Prefer explicit saved live metadata when available.
+        sidecar=source.with_suffix(".json")
+        clips=list(self.highlights)
+        cp,arch=self.checkpoint.get(),self.arch.get()
+        device,audio=self.live_device.get(),self.audio_evidence.get()
+        classifier=self.event_classifier.get()
+        event=None
+        if sidecar.is_file():
+            try:
+                meta=json.loads(sidecar.read_text(encoding="utf-8"))
+                if meta.get("game") in profiles.PROFILES:
+                    game=meta["game"]
+                    if meta.get("detection") in ("zero-shot CLIP candidate","HUD template candidate","trained event candidate"):
+                        event=meta.get("candidate_event")
+            except (ValueError,OSError):
+                pass
+        inp,out,style=self.film_input.get(),self.film_output.get(),self.film_style.get()
+        models=(self.film_unet.get(),self.film_encoder.get(),self.film_vae.get())
+        count=int(self.film_count.get())
+        options=self.film_options()
+        if not messagebox.askyesno("Generate anime film","Run local video diffusion after closing or pausing gameplay and stopping OBS capture?"):
+            return
+        def process():
+            hs=clips or core.analyze(source,count,1,cp,arch,device,progress=lambda msg:self.events.put(("progress",None,msg)),game=game,audio=audio,classifier=classifier)
+            if event:
+                hs=[core.Highlight(h.start,h.end,h.score,event) for h in hs]
+            manifest=cinematic.new_job(source,game,hs,inp,out,style,*models,max_shots=count,**options)
+            self.events.put(("progress",None,"Manifest: "+str(manifest)))
+            return cinematic.execute(manifest,lambda msg:self.events.put(("progress",None,msg)))
+        self.work(process,self.film_done)
+
+    def resume_film(self):
+        self.processing_allowed()
+        p=filedialog.askopenfilename(filetypes=[("Job manifest","*.json")],initialdir=str(core.ROOT/"cinematics"))
+        if p:
+            self.work(lambda:cinematic.execute(p,lambda msg:self.events.put(("progress",None,msg))),self.film_done)
+
+    def film_done(self,p):
+        self.output_done(p)
+        self.film_status.set("Completed: "+str(p))
+
     def close(self):
+        if self.monitor.running:
+            self.monitor.stop()
+            messagebox.showinfo("Live AI stopping","Live recognition is stopping. Close again after it stops.")
+            return
+
         if self.busy:
             messagebox.showinfo("Local job running","Allow the active job to complete before closing.")
             return

@@ -6,6 +6,9 @@ from collections import Counter
 from pathlib import Path
 
 import onnx
+from google.protobuf.message import DecodeError
+
+from game_clip_master.media import local_path
 
 
 def describe(value):
@@ -28,7 +31,7 @@ def describe(value):
 
 
 def inspect(path):
-    path = Path(path)
+    path = local_path(local_path(path).resolve())
     if path.suffix.lower() != ".onnx" or not path.is_file():
         raise ValueError("Supply a local .onnx file")
     model = onnx.load(str(path), load_external_data=False)
@@ -63,11 +66,11 @@ def main():
         if args.output:
             if args.output.suffix.lower() != ".json":
                 raise ValueError("Use a new .json report")
-            with args.output.open("x", encoding="utf-8") as output:
+            with local_path(args.output).open("x", encoding="utf-8") as output:
                 output.write(result + "\n")
         else:
             print(result)
-    except (ValueError, OSError) as exc:
+    except (ValueError, OSError, DecodeError) as exc:
         parser.error(str(exc))
 
 

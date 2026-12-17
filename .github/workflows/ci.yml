@@ -8,6 +8,11 @@ on:
 permissions:
   contents: read
 
+env:
+  OPENVINO_TELEMETRY_OPTOUT: "1"
+  HF_HUB_DISABLE_TELEMETRY: "1"
+  HF_HUB_OFFLINE: "1"
+
 jobs:
   cpu:
     runs-on: ubuntu-latest
@@ -23,11 +28,11 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
-      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg xvfb xauth
       - run: python -m pip install -e ".[dev,openvino]"
       - run: ruff check .
       - run: ruff format --check .
-      - run: python -m pytest -q
+      - run: xvfb-run -a python -m pytest -q
       - run: gcm doctor
 
   windows:
@@ -65,3 +70,30 @@ jobs:
       - name: Exercise diagnostics without installed Lenovo software
         shell: powershell
         run: .\tests\windows-smoke.ps1
+      - name: Build Windows 3.12 offline kit and test a fresh no-index install
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $kit = Join-Path $env:RUNNER_TEMP 'GCM-offline'
+          .\tools\Build-OfflineKit.ps1 -Destination $kit
+          $smoke = Join-Path $env:RUNNER_TEMP 'test kit'
+          Copy-Item -LiteralPath $kit -Destination $smoke -Recurse
+          Push-Location $smoke
+          try {
+              .\tools\Install-Offline.ps1 -Python (Get-Command python).Source
+              $gcm = '.\.venv-gcm\Scripts\gcm.exe'
+              & $gcm doctor
+              if ($LASTEXITCODE) { throw 'Installed doctor failed' }
+              ffmpeg -v error -f lavfi -i 'testsrc2=size=160x90:rate=24:duration=3' -c:v libx264 test.mp4
+              if ($LASTEXITCODE) { throw 'Test source generation failed' }
+              $plan = & $gcm scan-file test.mp4 --mark-at 1 --home data | ConvertFrom-Json
+              if ($LASTEXITCODE -or !$plan.edl) { throw 'Installed scan failed' }
+              & $gcm render-edl $plan.edl test-cut.mp4 --short-side 72 --home data
+              if ($LASTEXITCODE -or !(Test-Path test-cut.mp4)) { throw 'Installed render failed' }
+          } finally { Pop-Location }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Game-Clip-Master-Windows-x64-Python312
+          path: ${{ runner.temp }}/GCM-offline/
+          compression-level: 0
+          if-no-files-found: error
