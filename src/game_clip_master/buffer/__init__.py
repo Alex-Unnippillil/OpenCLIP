@@ -44,6 +44,7 @@ class SegmentRing:
         self.saved = {}
         self.exports = {}
         self.proc = None
+        self.audio = None
 
     def __enter__(self):
         self.temp = TemporaryDirectory(dir=self.output, prefix="ring-")
@@ -136,6 +137,8 @@ class SegmentRing:
                     shutil.copyfile(part, folder / part.name)
                 names.append(f"file '{part.name}'\nduration 1\n")
             (folder / "parts.txt").write_text("".join(names), encoding="ascii")
+            if self.audio is not None:
+                self.audio.save(folder / "audio.wav", event.start, end)
             self.saved[event.key] = (folder, event.start, end)
             self.pending.remove(event)
         keep = min(
@@ -164,6 +167,20 @@ class SegmentRing:
                 raise RuntimeError("Unexpected segment count. Check encoder keyframe support.")
             for key, (folder, start, end) in self.saved.items():
                 dest = self.output / f"event-{key:06d}.mkv"
+                audio_args = []
+                if self.audio is not None:
+                    audio_args = [
+                        "-itsoffset",
+                        str(start % 1),
+                        "-i",
+                        str(folder / "audio.wav"),
+                        "-map",
+                        "0:v:0",
+                        "-map",
+                        "1:a:0",
+                        "-c:a",
+                        "aac",
+                    ]
                 run(
                     [
                         *FFMPEG,
@@ -173,6 +190,7 @@ class SegmentRing:
                         "1",
                         "-i",
                         str(folder / "parts.txt"),
+                        *audio_args,
                         "-ss",
                         str(start % 1),
                         "-t",

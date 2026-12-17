@@ -1,0 +1,65 @@
+"""Optional explicitly selected Windows input. Retain a bounded history of mono PCM."""
+
+import math
+import threading
+import wave
+from collections import deque
+
+import numpy as np
+
+
+class AudioTrack:
+    rate = 48000
+
+    def __init__(self, device, history):
+        self.device = device
+        self.history = math.ceil(history * self.rate)
+        self.blocks = deque()
+        self.lock = threading.Lock()
+        self.count = self.overflows = 0
+        self.energy = None
+
+    def __enter__(self):
+        import sounddevice as sd
+
+        self.stream = sd.InputStream(
+            device=self.device,
+            channels=1,
+            samplerate=self.rate,
+            dtype="int16",
+            blocksize=960,
+            callback=self.callback,
+        )
+        self.stream.start()
+        return self
+
+    def __exit__(self, *args):
+        self.stream.close()
+
+    def callback(self, data, frames, timing, status):
+        block = data.tobytes()
+        energy = float(np.sqrt(np.mean(np.square(data.astype(np.float32) / 32768))))
+        with self.lock:
+            if status:
+                self.overflows += 1
+            self.energy = min(1.0, 5 * energy)
+            self.blocks.append((self.count, block))
+            self.count += frames
+            while (
+                self.blocks
+                and self.blocks[0][0] + len(self.blocks[0][1]) // 2 <= self.count - self.history
+            ):
+                self.blocks.popleft()
+
+    def save(self, path, start, end):
+        first, last = round(start * self.rate), round(end * self.rate)
+        with self.lock:
+            blocks = list(self.blocks)
+        pcm = bytearray((last - first) * 2)
+        for pos, block in blocks:
+            a, b = max(first, pos), min(last, pos + len(block) // 2)
+            if a < b:
+                pcm[2 * (a - first) : 2 * (b - first)] = block[2 * (a - pos) : 2 * (b - pos)]
+        with wave.open(str(path), "wb") as out:
+            out.setparams((1, 2, self.rate, 0, "NONE", "not compressed"))
+            out.writeframes(pcm)

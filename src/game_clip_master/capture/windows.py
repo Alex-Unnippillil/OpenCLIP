@@ -38,6 +38,9 @@ class Live:
                     start = now
                 tick = int((now - start) * self.fps)
                 yield Frame(tick / self.fps, rgb)
+                if tick == 0:
+                    # Exclude one-time encoder preflight from the recording clock.
+                    start = time.monotonic()
                 time.sleep(max(0, start + (tick + 1) / self.fps - time.monotonic()))
 
 
