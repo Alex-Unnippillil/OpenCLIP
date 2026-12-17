@@ -279,7 +279,7 @@ def replay_jobs():
             continue
         try:
             meta=json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
-            if meta.get("detection") not in ("zero-shot CLIP candidate","HUD template candidate") or meta.get("game") not in profiles.PROFILES:
+            if meta.get("detection") not in ("zero-shot CLIP candidate","HUD template candidate","trained event candidate") or meta.get("game") not in profiles.PROFILES:
                 continue
             if not isinstance(meta.get("candidate_event"),str):
                 continue

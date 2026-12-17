@@ -239,9 +239,9 @@ class App(tk.Tk):
             n,f,cp,a=int(self.count.get()),float(self.sample.get()),self.checkpoint.get(),self.arch.get()
             s,v=self.style.get(),self.vertical.get()
             game=self.live_game.get()
-            device,audio,hud=self.live_device.get(),self.audio_evidence.get(),self.hud_config.get()
+            device,audio,hud,clf=self.live_device.get(),self.audio_evidence.get(),self.hud_config.get(),self.event_classifier.get()
             def process():
-                hs=core.analyze(p,n,f,cp,a,device,progress=lambda msg:self.events.put(("progress",None,msg)),game=game,audio=audio,hud_config=hud)
+                hs=core.analyze(p,n,f,cp,a,device,progress=lambda msg:self.events.put(("progress",None,msg)),game=game,audio=audio,hud_config=hud,classifier=clf)
                 return hs,core.montage(p,hs,s,v)
             def done(result):
                 hs,out=result
@@ -347,8 +347,8 @@ class App(tk.Tk):
         p=self.get_source()
         n,f,cp,a=int(self.count.get()),float(self.sample.get()),self.checkpoint.get(),self.arch.get()
         game=self.live_game.get()
-        device,audio,hud=self.live_device.get(),self.audio_evidence.get(),self.hud_config.get()
-        self.work(lambda:core.analyze(p,n,f,cp,a,device,progress=lambda msg:self.events.put(("progress",None,msg)),game=game,audio=audio,hud_config=hud),self.analysis_done)
+        device,audio,hud,clf=self.live_device.get(),self.audio_evidence.get(),self.hud_config.get(),self.event_classifier.get()
+        self.work(lambda:core.analyze(p,n,f,cp,a,device,progress=lambda msg:self.events.put(("progress",None,msg)),game=game,audio=audio,hud_config=hud,classifier=clf),self.analysis_done)
 
     def analysis_done(self,x):
         self.highlights=x
@@ -481,6 +481,7 @@ class App(tk.Tk):
         self.live_source=self.field(p,"OBS source (blank=current scene)","")
         self.live_device=self.field(p,"Device (cpu/cuda/ov:NPU)","cpu")
         self.hud_config=self.field(p,"Optional HUD JSON","","file")
+        self.event_classifier=self.field(p,"Trained event head (NPZ)","","file")
         self.live_rate=self.field(p,"Samples per second","1")
         self.live_threshold=self.field(p,"Candidate threshold","0.66")
         self.live_post=self.field(p,"Post-roll seconds","3")
@@ -497,7 +498,7 @@ class App(tk.Tk):
             return
         self.monitor.start(self.obs_password.get(),self.live_source.get(),self.live_game.get(),
                            self.checkpoint.get(),self.arch.get(),self.live_device.get(),float(self.live_rate.get()),
-                           float(self.live_threshold.get()),float(self.live_post.get()),float(self.live_cooldown.get()),self.hud_config.get())
+                           float(self.live_threshold.get()),float(self.live_post.get()),float(self.live_cooldown.get()),self.hud_config.get(),self.event_classifier.get())
 
     def cinematic_page(self):
         p=self.page("Anime film","Generate complete short multi-shot anime films with a built-in local Wan VACE graph. Install models in ComfyUI first.")
@@ -553,7 +554,7 @@ class App(tk.Tk):
                 meta=json.loads(sidecar.read_text(encoding="utf-8"))
                 if meta.get("game") in profiles.PROFILES:
                     game=meta["game"]
-                    if meta.get("detection") in ("zero-shot CLIP candidate","HUD template candidate"):
+                    if meta.get("detection") in ("zero-shot CLIP candidate","HUD template candidate","trained event candidate"):
                         event=meta.get("candidate_event")
             except (ValueError,OSError):
                 pass

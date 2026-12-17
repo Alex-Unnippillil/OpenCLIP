@@ -57,9 +57,12 @@ class OVScorer:
         self.device="OpenVINO "+device
         if list(self.model.input(0).shape)!=[1,3,self.size,self.size]:
             raise ValueError("Unexpected vision input shape.")
-    def score(self,rgb):
+    def embedding(self,rgb):
         result=self.request.infer({0:preprocess(rgb,self.size,self.mean,self.std)})
-        return rank(next(iter(result.values())),self.text,self.labels)
+        v=np.asarray(next(iter(result.values())),dtype=np.float32).reshape(-1)
+        return v/max(float(np.linalg.norm(v)),1e-12)
+    def score(self,rgb):
+        return rank(self.embedding(rgb),self.text,self.labels)
 
 def export(checkpoint,architecture,game,destination):
     os.environ["HF_HUB_OFFLINE"]="1"

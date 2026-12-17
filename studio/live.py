@@ -73,7 +73,7 @@ class Monitor:
     @property
     def running(self):
         return self.thread is not None and self.thread.is_alive()
-    def start(self,password,source,game,checkpoint,arch,device,rate,threshold,postroll,cooldown,hud_config=""):
+    def start(self,password,source,game,checkpoint,arch,device,rate,threshold,postroll,cooldown,hud_config="",classifier=""):
         if self.running:
             raise RuntimeError("Live recognition already running.")
         profiles.profile(game)
@@ -82,15 +82,15 @@ class Monitor:
         if not .2<=rate<=5 or not .05<=threshold<=.99 or not 0<=postroll<=10 or not 5<=cooldown<=300:
             raise ValueError("Invalid live settings.")
         self.stop_event.clear()
-        self.thread=threading.Thread(target=self._run,args=(password,source,game,checkpoint,arch,device,rate,threshold,postroll,cooldown,hud_config),daemon=True)
+        self.thread=threading.Thread(target=self._run,args=(password,source,game,checkpoint,arch,device,rate,threshold,postroll,cooldown,hud_config,classifier),daemon=True)
         self.thread.start()
     def stop(self):
         self.stop_event.set()
-    def _run(self,password,source,game,checkpoint,arch,device,rate,threshold,postroll,cooldown,hud_config):
+    def _run(self,password,source,game,checkpoint,arch,device,rate,threshold,postroll,cooldown,hud_config,classifier):
         try:
             import obsws_python as obs
             import cv2
-            model=core.make_scorer(checkpoint,arch,device,profiles.labels(game))
+            model=core.make_scorer(checkpoint,arch,device,profiles.labels(game),classifier,game)
             from evidence import HUD
             hud=HUD(hud_config,game) if hud_config else None
             trigger=Trigger(threshold=threshold,cooldown=cooldown)
@@ -113,7 +113,7 @@ class Monitor:
                         pending=None
                     frame=screenshot(client,source)
                     score,label=model.score(cv2.cvtColor(frame,cv2.COLOR_BGR2RGB))
-                    origin="zero-shot CLIP candidate"
+                    origin="trained event candidate" if classifier else "zero-shot CLIP candidate"
                     if hud:
                         match=hud.score(frame)
                         if match and match[0]>score:
