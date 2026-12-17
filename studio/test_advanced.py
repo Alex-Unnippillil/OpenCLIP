@@ -51,7 +51,7 @@ class AdvancedTests(unittest.TestCase):
     def test_end_to_end_mocked_generation_and_resume(self):
         # Simulate ComfyUI and FFmpeg boundaries; actual GPU is not required.
         with tempfile.TemporaryDirectory() as d:
-            root=Path(d)
+            root=Path(d).resolve()
             inp,out=root/"input",root/"output"
             inp.mkdir()
             out.mkdir()
