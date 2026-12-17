@@ -1,5 +1,7 @@
 import tempfile
 import unittest
+import json
+from unittest.mock import patch
 from pathlib import Path
 import core
 import live
@@ -44,7 +46,40 @@ class AdvancedTests(unittest.TestCase):
             h={"outputs":{"1":{"videos":[{"filename":"ok.mp4","type":"output"},
                 {"filename":"../escape.mp4","type":"output"},
                 {"filename":"ok.mp4","type":"temp"}]}}}
-            self.assertEqual(cinematic.output_candidates(h,root),[root/"ok.mp4"])
+            self.assertEqual(cinematic.output_candidates(h,root),[(root/"ok.mp4").resolve()])
+
+    def test_end_to_end_mocked_generation_and_resume(self):
+        # Simulate ComfyUI and FFmpeg boundaries; actual GPU is not required.
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            inp,out=root/"input",root/"output"
+            inp.mkdir()
+            out.mkdir()
+            source=root/"game.mp4"
+            source.write_bytes(b"source")
+            generated=out/"generated.mp4"
+            generated.write_bytes(b"generated")
+            final=root/"final.mp4"
+            final.write_bytes(b"film")
+            history={"status":{"completed":True,"status_str":"success"},
+                     "outputs":{"15":{"images":[{"filename":generated.name,"type":"output"}]}}}
+            catalog={node["class_type"]:{} for node in cinematic.graph("x","p",1,"u","e","v").values()}
+            def api(port,endpoint,payload=None,timeout=30):
+                self.assertEqual(port,8188)
+                if endpoint=="/object_info":
+                    return catalog
+                if endpoint=="/prompt":
+                    self.assertIn("League of Legends",payload["prompt"]["7"]["inputs"]["text"])
+                    return {"prompt_id":"abc123"}
+                raise AssertionError(endpoint)
+            with patch.object(core,"ROOT",root/"app"),patch.object(core,"init"),patch.object(core,"duration",return_value=4),patch.object(core,"local_json",side_effect=api) as calls,patch.object(core,"anime_status",return_value=history),patch.object(cinematic,"prepare"),patch.object(cinematic,"assemble",return_value=final):
+                manifest=cinematic.new_job(source,"League of Legends",[core.Highlight(0,4,.8,"victory")],str(inp),str(out),"anime","u","e","v")
+                self.assertEqual(cinematic.execute(manifest),final)
+                data=json.loads(manifest.read_text())
+                self.assertEqual(data["shots"][0]["state"],"complete")
+                self.assertEqual(data["state"],"complete")
+                self.assertEqual(cinematic.execute(manifest),final)
+                self.assertEqual(sum(call.args[1]=="/prompt" for call in calls.call_args_list),1)
 
 if __name__=="__main__":
     unittest.main()
