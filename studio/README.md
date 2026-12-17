@@ -14,9 +14,11 @@ The first dependency installation requires internet access unless you have a loc
 ## Implemented features
 - Local game library and explicit EXE launch.
 - CPU, RAM, disk and NVIDIA GPU telemetry; active Windows power plan display; wallpaper setter.
-- User-initiated Windows desktop recording via FFmpeg gdigrab, CPU or NVENC encoding, optional named DirectShow audio input. Use OBS for robust fullscreen/HDR capture, system audio and replay buffering; import its completed recordings.
+- User-initiated Windows desktop recording via FFmpeg gdigrab, CPU or NVENC encoding, optional named DirectShow audio input. Use the OBS capture tab for configured OBS recording, system audio and replay buffering.
 - Local media library, import and preview in the default OS player.
 - Post-recording highlight candidates with OpenCV frame difference; optional semantic scoring using a trusted local OpenCLIP checkpoint; non-overlapping intervals and JSON metadata export.
+- Optional automatic analysis and montage export when a recording stops.
+- OBS WebSocket v5 recording start/stop, status, replay buffer start/save/stop and replay import.
 - Manual trimming, chronological montage, conventional style filters and 9:16 export.
 - ComfyUI local workflow submission for true video-to-video anime generation, status check.
 - Local Ollama text assistant.
@@ -29,11 +31,14 @@ Install and run ComfyUI locally at 127.0.0.1:8188. Use a compatible local Wan VA
 
 Suggested initial workflow: select a short 3–5 second clip, condition on source frames/depth/lineart as supported by your graph, generate a short anime shot, then import the result for assembly. Character consistency and audio alignment are not guaranteed. The Anime-inspired editing filter is explicitly NOT generative AI.
 
+## OBS integration
+Install OBS Studio, configure game capture and audio, enable Tools > WebSocket Server Settings with password authentication on port 4455, and configure the replay buffer in OBS output settings. In Studio's OBS capture tab enter the password (kept in memory, never saved). Start/stop recordings, or start/save/stop the replay buffer. Saved recordings are copied into the local library. The optional automatic montage toggle in Clip master applies when a recording is stopped through Studio. This is post-recording automation, not live detection. Do not expose OBS WebSocket to untrusted networks. When using OBS directly, stop its recording/replay before running expensive AI jobs.
+
 ## Local companion
 Install Ollama, download a local text model, and run its local server on port 11434. Enter the installed model name. No gameplay screen or microphone is automatically sent to it. It is a text assistant, not live coaching.
 
 ## Limitations / parity
-This is an initial implementation, not a verified feature-complete replacement for Legion Space. OEM BIOS, fan curves, power limits, RGB/peripheral controls, driver updates, account/store/community features, integrated replay buffering, game-specific event detection, live screen-aware coaching, full nonlinear timeline editing, model training and automated cinematic multi-shot continuity are not implemented. No privileged Lenovo service is accessed. Capture may fail in exclusive fullscreen, HDR or protected content; use OBS instead. No prebuilt executable or bundled checkpoints. Windows GPU and ComfyUI execution require local acceptance testing. Unit tests cover pure functions only, not the complete device pipeline.
+This is an initial implementation, not a verified feature-complete replacement for Legion Space. OEM BIOS, fan curves, power limits, RGB/peripheral controls, driver updates, account/store/community features, native replay buffering (OBS supplies it), game-specific event detection, live screen-aware coaching, full nonlinear timeline editing, model training and automated cinematic multi-shot continuity are not implemented. No privileged Lenovo service is accessed. Capture may fail in exclusive fullscreen, HDR or protected content; use OBS instead. CI is configured to build a base Windows portable artifact (no bundled ML checkpoints or PyTorch; use source install for OpenCLIP). Availability depends on successful GitHub Actions execution. No bundled checkpoints. Windows GPU and ComfyUI execution require local acceptance testing. Unit tests cover pure functions only, not the complete device pipeline.
 
 ## References
 - https://github.com/mlfoundations/open_clip

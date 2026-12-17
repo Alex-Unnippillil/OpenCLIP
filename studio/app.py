@@ -10,6 +10,7 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 from pathlib import Path
 import core
+import obs_control
 
 class App(tk.Tk):
     def __init__(self):
@@ -41,6 +42,7 @@ class App(tk.Tk):
         self.editor()
         self.anime()
         self.companion()
+        self.obs_page()
         ttk.Label(self, textvariable=self.status, padding=12).pack(fill="x")
         self.after(100, self.poll)
         self.protocol("WM_DELETE_WINDOW", self.close)
@@ -217,7 +219,22 @@ class App(tk.Tk):
             self.status.set("Recording: "+path.name)
 
     def stop_record(self):
-        self.work(self.recorder.stop, lambda p:(self.refresh_library(),self.set_source(p)))
+        self.work(self.recorder.stop, self.completed_recording)
+
+    def completed_recording(self,p):
+        self.refresh_library()
+        self.set_source(p)
+        if self.auto_montage.get():
+            n,f,cp,a=int(self.count.get()),float(self.sample.get()),self.checkpoint.get(),self.arch.get()
+            s,v=self.style.get(),self.vertical.get()
+            def process():
+                hs=core.analyze(p,n,f,cp,a,progress=lambda msg:self.events.put(("progress",None,msg)))
+                return hs,core.montage(p,hs,s,v)
+            def done(result):
+                hs,out=result
+                self.analysis_done(hs)
+                self.output_done(out)
+            self.work(process,done)
 
     def import_media(self):
         p = filedialog.askopenfilename(filetypes=[("Video","*.mp4 *.mkv *.mov *.avi *.webm")])
@@ -233,6 +250,8 @@ class App(tk.Tk):
         self.arch = self.field(p,"CLIP architecture","ViT-B-32")
         self.count = self.field(p,"Maximum highlights","5")
         self.sample = self.field(p,"Analysis FPS","2")
+        self.auto_montage = tk.BooleanVar(value=False)
+        ttk.Checkbutton(p,text="Automatically analyze and export montage after recording stops",variable=self.auto_montage).pack(anchor="w")
         self.buttons(p,[("Analyze highlights",self.analyze)])
         self.tree = ttk.Treeview(p,columns=("start","end","score","label"),show="headings",height=6)
         for k,w in (("start",90),("end",90),("score",90),("label",420)):
@@ -361,6 +380,41 @@ class App(tk.Tk):
         self.processing_allowed()
         m,q=self.ollama.get(),self.question.get()
         self.work(lambda:core.ask_companion(m,q),lambda x:self.write(self.answer,x))
+
+    def obs_page(self):
+        p=self.page("OBS capture","Control a locally configured OBS Studio WebSocket v5 server. Configure scenes, audio and replay duration inside OBS first.")
+        r=ttk.Frame(p)
+        r.pack(fill="x",pady=5)
+        ttk.Label(r,text="OBS WebSocket password",width=25).pack(side="left")
+        self.obs_password=tk.StringVar()
+        ttk.Entry(r,textvariable=self.obs_password,show="*").pack(side="left",fill="x",expand=True)
+        self.obs_result=self.text(p,8)
+        self.buttons(p,[("Status",lambda:self.obs_action("status")),
+                        ("Start recording",lambda:self.obs_action("start_record")),
+                        ("Stop & import",lambda:self.obs_action("stop_record")),
+                        ("Start replay buffer",lambda:self.obs_action("start_replay")),
+                        ("Save & import replay",lambda:self.obs_action("save_replay")),
+                        ("Stop replay buffer",lambda:self.obs_action("stop_replay"))])
+
+    def obs_action(self,action):
+        if self.recorder.proc is not None:
+            raise RuntimeError("Stop the built-in capture before controlling OBS.")
+        if action in ("start_record","start_replay") and not messagebox.askyesno("OBS capture","Start capturing the configured OBS scene?"):
+            return
+        password=self.obs_password.get()
+        def run():
+            return obs_control.request(action,password)
+        def done(result):
+            if isinstance(result,Path):
+                self.write(self.obs_result,str(result))
+                if action == "stop_record":
+                    self.completed_recording(result)
+                else:
+                    self.refresh_library()
+                    self.set_source(result)
+            else:
+                self.write(self.obs_result,json.dumps(result,indent=2))
+        self.work(run,done)
 
     def close(self):
         if self.busy:
