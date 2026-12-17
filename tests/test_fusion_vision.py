@@ -168,3 +168,44 @@ def test_openvino_cpu_graph(bundle, monkeypatch):
         assert model.device in ("NPU", "GPU", "CPU")
     finally:
         model.close()
+
+
+def test_clap_patches_cached_and_aligned(monkeypatch):
+    from game_clip_master.vision.clap import NaFlexCLAP
+
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(inference_mode=nullcontext))
+    calls = []
+
+    class Model:
+        audio = SimpleNamespace(cfg=SimpleNamespace(audio_seq_len=1504))
+
+        def to(self, device):
+            return self
+
+        def eval(self):
+            return self
+
+        def encode_text(self, tokens, *, normalize):
+            calls.append("text")
+            return Tensor([[1, 0], [0, 1], [-1, 0]])
+
+        def encode_audio(self, batch, *, normalize):
+            assert sorted(batch) == ["patch_coord", "patch_valid", "patches"]
+            return Tensor([[1, 0]])
+
+    def factory(*, max_seq_len):
+        assert max_seq_len == 1504
+        return lambda wave: {k: Tensor([1]) for k in ("patches", "patch_coord", "patch_valid")}
+
+    hook = NaFlexCLAP(
+        Model(),
+        factory,
+        Tensor([1]),
+        ["cheering", "speech", "quiet"],
+        lambda t: None if t < 1 else (Tensor([0]), 32000),
+    )
+    frame = np.zeros((8, 8, 3), np.uint8)
+    assert hook(Frame(0.5, frame)) is None
+    assert hook(Frame(1, frame)) > 0.9
+    assert hook(Frame(2, frame)) > 0.9
+    assert calls == ["text"]

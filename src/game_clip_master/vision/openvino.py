@@ -6,6 +6,7 @@ retires that device for the session instead of taking the recorder down.
 
 import json
 import multiprocessing as mp
+import os
 import sys
 from pathlib import Path
 
@@ -17,6 +18,7 @@ from . import similarity
 
 
 def export_bundle(clip, destination):
+    os.environ["OPENVINO_TELEMETRY_OPTOUT"] = "1"
     import openvino as ov
 
     if (clip.name, clip.weights, clip.device, clip.naflex) != ("ViT-B-32", "openai", "cpu", False):
@@ -43,6 +45,7 @@ def preprocess(rgb):
 
 def _worker(pipe, model, device):
     try:
+        os.environ["OPENVINO_TELEMETRY_OPTOUT"] = "1"
         import openvino as ov
 
         core = ov.Core()

@@ -1,6 +1,7 @@
 """Models return (score, label). Scores are ranking heuristics, not probabilities."""
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -49,8 +50,8 @@ class Analyzer:
     """Hooks receive the same Frame. Return a [0,1] score or None when unavailable."""
 
     vision: VisionModel
-    audio_hook: object = None
-    hud_hook: object = None
+    audio_hook: Callable[[Frame], float | None] | None = None
+    hud_hook: Callable[[Frame], float | None] | None = None
 
     def sample(self, frame: Frame):
         value, label = self.vision.score(frame.rgb)
