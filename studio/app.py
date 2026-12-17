@@ -11,6 +11,9 @@ from tkinter import ttk, filedialog, messagebox
 from pathlib import Path
 import core
 import obs_control
+import live
+import profiles
+import cinematic
 
 class App(tk.Tk):
     def __init__(self):
@@ -43,6 +46,8 @@ class App(tk.Tk):
         self.anime()
         self.companion()
         self.obs_page()
+        self.live_page()
+        self.cinematic_page()
         ttk.Label(self, textvariable=self.status, padding=12).pack(fill="x")
         self.after(100, self.poll)
         self.protocol("WM_DELETE_WINDOW", self.close)
@@ -123,6 +128,11 @@ class App(tk.Tk):
                 kind, callback, data = self.events.get_nowait()
             except queue.Empty:
                 break
+            if kind == "live":
+                self.live_status.set(data)
+                if data.startswith("Replay saved:"):
+                    self.refresh_library()
+                continue
             if kind == "progress":
                 self.status.set(data)
                 continue
@@ -227,8 +237,9 @@ class App(tk.Tk):
         if self.auto_montage.get():
             n,f,cp,a=int(self.count.get()),float(self.sample.get()),self.checkpoint.get(),self.arch.get()
             s,v=self.style.get(),self.vertical.get()
+            game=self.live_game.get()
             def process():
-                hs=core.analyze(p,n,f,cp,a,progress=lambda msg:self.events.put(("progress",None,msg)))
+                hs=core.analyze(p,n,f,cp,a,progress=lambda msg:self.events.put(("progress",None,msg)),game=game)
                 return hs,core.montage(p,hs,s,v)
             def done(result):
                 hs,out=result
@@ -292,14 +303,15 @@ class App(tk.Tk):
         return self.source
 
     def processing_allowed(self):
-        if self.recorder.proc is not None:
-            raise RuntimeError("Stop desktop capture before running expensive processing.")
+        if self.recorder.proc is not None or self.monitor.running:
+            raise RuntimeError("Stop desktop capture and live recognition before running expensive processing.")
 
     def analyze(self):
         self.processing_allowed()
         p=self.get_source()
         n,f,cp,a=int(self.count.get()),float(self.sample.get()),self.checkpoint.get(),self.arch.get()
-        self.work(lambda:core.analyze(p,n,f,cp,a,progress=lambda msg:self.events.put(("progress",None,msg))),self.analysis_done)
+        game=self.live_game.get()
+        self.work(lambda:core.analyze(p,n,f,cp,a,progress=lambda msg:self.events.put(("progress",None,msg)),game=game),self.analysis_done)
 
     def analysis_done(self,x):
         self.highlights=x
@@ -416,7 +428,87 @@ class App(tk.Tk):
                 self.write(self.obs_result,json.dumps(result,indent=2))
         self.work(run,done)
 
+    def live_page(self):
+        p=self.page("Live AI","Sample a configured OBS game source with local CLIP and save replay candidates automatically. Start the OBS replay buffer first.")
+        self.live_game=tk.StringVar(value="League of Legends")
+        ttk.Combobox(p,textvariable=self.live_game,values=list(profiles.PROFILES),state="readonly").pack(fill="x",pady=5)
+        self.live_source=self.field(p,"OBS source (blank=current scene)","")
+        self.live_device=self.field(p,"Inference device (cpu/cuda)","cpu")
+        self.live_rate=self.field(p,"Samples per second","1")
+        self.live_threshold=self.field(p,"Candidate threshold","0.66")
+        self.live_post=self.field(p,"Post-roll seconds","3")
+        self.live_cooldown=self.field(p,"Cooldown seconds","25")
+        self.live_status=tk.StringVar(value="Stopped. Configure checkpoint in Clip master.")
+        ttk.Label(p,textvariable=self.live_status,wraplength=850).pack(fill="x",pady=8)
+        self.monitor=live.Monitor(lambda msg:self.events.put(("live",None,msg)))
+        self.buttons(p,[("Start live AI",self.start_live),("Stop live AI",self.monitor.stop)])
+
+    def start_live(self):
+        if self.busy or self.recorder.proc is not None:
+            raise RuntimeError("Stop active Studio jobs or built-in recording first.")
+        if not messagebox.askyesno("Live recognition","Analyze the selected OBS source and automatically save replay clips locally?"):
+            return
+        self.monitor.start(self.obs_password.get(),self.live_source.get(),self.live_game.get(),
+                           self.checkpoint.get(),self.arch.get(),self.live_device.get(),float(self.live_rate.get()),
+                           float(self.live_threshold.get()),float(self.live_post.get()),float(self.live_cooldown.get()))
+
+    def cinematic_page(self):
+        p=self.page("Anime film","Generate complete short multi-shot anime films with a built-in local Wan VACE graph. Install models in ComfyUI first.")
+        self.film_game=tk.StringVar(value="League of Legends")
+        ttk.Combobox(p,textvariable=self.film_game,values=list(profiles.PROFILES),state="readonly").pack(fill="x",pady=5)
+        self.film_input=self.field(p,"ComfyUI input directory","","dir")
+        self.film_output=self.field(p,"ComfyUI output directory","","dir")
+        self.film_unet=self.field(p,"VACE diffusion model","wan2.1_vace_1.3B_fp16.safetensors")
+        self.film_encoder=self.field(p,"Text encoder","umt5_xxl_fp8_e4m3fn_scaled.safetensors")
+        self.film_vae=self.field(p,"VAE","wan_2.1_vae.safetensors")
+        self.film_style=self.field(p,"Art direction","Cinematic hand-drawn fantasy anime")
+        self.film_count=self.field(p,"Maximum shots","3")
+        self.film_status=tk.StringVar(value="Select a video and optionally analyze highlights in Clip master.")
+        ttk.Label(p,textvariable=self.film_status,wraplength=850).pack(fill="x",pady=8)
+        self.buttons(p,[("Generate film",self.start_film),("Resume job.json",self.resume_film)])
+
+    def start_film(self):
+        self.processing_allowed()
+        source=self.get_source()
+        game=self.film_game.get()
+        # Prefer explicit saved live metadata when available.
+        sidecar=source.with_suffix(".json")
+        clips=list(self.highlights)
+        if sidecar.is_file():
+            try:
+                meta=json.loads(sidecar.read_text(encoding="utf-8"))
+                if meta.get("game") in profiles.PROFILES:
+                    game=meta["game"]
+            except (ValueError,OSError):
+                pass
+        inp,out,style=self.film_input.get(),self.film_output.get(),self.film_style.get()
+        models=(self.film_unet.get(),self.film_encoder.get(),self.film_vae.get())
+        count=int(self.film_count.get())
+        if not messagebox.askyesno("Generate anime film","Run local video diffusion after closing or pausing gameplay and stopping OBS capture?"):
+            return
+        def process():
+            hs=clips or core.analyze(source,count,1,progress=lambda msg:self.events.put(("progress",None,msg)),game=game)
+            manifest=cinematic.new_job(source,game,hs,inp,out,style,*models,max_shots=count)
+            self.events.put(("progress",None,"Manifest: "+str(manifest)))
+            return cinematic.execute(manifest,lambda msg:self.events.put(("progress",None,msg)))
+        self.work(process,self.film_done)
+
+    def resume_film(self):
+        self.processing_allowed()
+        p=filedialog.askopenfilename(filetypes=[("Job manifest","*.json")],initialdir=str(core.ROOT/"cinematics"))
+        if p:
+            self.work(lambda:cinematic.execute(p,lambda msg:self.events.put(("progress",None,msg))),self.film_done)
+
+    def film_done(self,p):
+        self.output_done(p)
+        self.film_status.set("Completed: "+str(p))
+
     def close(self):
+        if self.monitor.running:
+            self.monitor.stop()
+            messagebox.showinfo("Live AI stopping","Live recognition is stopping. Close again after it stops.")
+            return
+
         if self.busy:
             messagebox.showinfo("Local job running","Allow the active job to complete before closing.")
             return

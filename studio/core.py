@@ -123,14 +123,15 @@ class ClipScorer:
             margin = float((scores[best]-scores[n:].max()).item())
             return 1/(1+math.exp(-10*margin)), self.labels[best]
 
-def analyze(path, count=5, sample_fps=2.0, checkpoint="", architecture="ViT-B-32", device="auto", progress=lambda s: None):
+def analyze(path, count=5, sample_fps=2.0, checkpoint="", architecture="ViT-B-32", device="auto", progress=lambda s: None, game="Generic"):
     import cv2
     import numpy as np
     path = media_path(path)
     total = duration(path)
     if not 0.2 <= sample_fps <= 10 or not 1 <= count <= 100:
         raise ValueError("Sampling must be 0.2–10 FPS, count 1–100.")
-    clip = ClipScorer(checkpoint, architecture, device) if checkpoint else None
+    import profiles
+    clip = ClipScorer(checkpoint, architecture, device, profiles.labels(game)) if checkpoint else None
     cap = cv2.VideoCapture(str(path))
     if not cap.isOpened():
         raise RuntimeError("OpenCV could not decode the video.")
