@@ -8,6 +8,8 @@ from pathlib import Path
 from dataclasses import dataclass
 import core
 import profiles
+import game_registry
+from scheduler import Scheduler
 
 @dataclass
 class Trigger:
@@ -73,59 +75,127 @@ class Monitor:
     @property
     def running(self):
         return self.thread is not None and self.thread.is_alive()
-    def start(self,password,source,game,checkpoint,arch,device,rate,threshold,postroll,cooldown,hud_config="",classifier=""):
+    def start(self,password,source,game,checkpoint,arch,device,rate,threshold,postroll,cooldown,hud_config="",classifier="",registry_path="",adaptive=True):
         if self.running:
             raise RuntimeError("Live recognition already running.")
-        profiles.profile(game)
-        if not checkpoint:
-            raise ValueError("Select a matching local OpenCLIP checkpoint for live AI recognition.")
+        entries=game_registry.load(registry_path) if registry_path else None
+        if not entries:
+            profiles.profile(game)
+            if not checkpoint:
+                raise ValueError("Select a matching local OpenCLIP checkpoint for live AI recognition.")
         if not .2<=rate<=5 or not .05<=threshold<=.99 or not 0<=postroll<=10 or not 5<=cooldown<=300:
             raise ValueError("Invalid live settings.")
         self.stop_event.clear()
-        self.thread=threading.Thread(target=self._run,args=(password,source,game,checkpoint,arch,device,rate,threshold,postroll,cooldown,hud_config,classifier),daemon=True)
+        self.thread=threading.Thread(target=self._run,args=(password,source,game,checkpoint,arch,device,rate,threshold,postroll,cooldown,hud_config,classifier,entries,adaptive),daemon=True)
         self.thread.start()
     def stop(self):
         self.stop_event.set()
-    def _run(self,password,source,game,checkpoint,arch,device,rate,threshold,postroll,cooldown,hud_config,classifier):
+    def _run(self,password,source,game,checkpoint,arch,device,rate,threshold,postroll,cooldown,hud_config,classifier,entries,adaptive):
         try:
             import obsws_python as obs
             import cv2
-            model=core.make_scorer(checkpoint,arch,device,profiles.labels(game),classifier,game)
+            import psutil
             from evidence import HUD
-            hud=HUD(hud_config,game) if hud_config else None
             trigger=Trigger(threshold=threshold,cooldown=cooldown)
+            stable=game_registry.StableGame()
+            scheduler=Scheduler(rate)
+            current=None
+            model=hud=None
+            manual=game_registry.GameConfig(game,(),source,checkpoint,arch,device,hud_config,classifier)
+            last_stats=0.
+            cycle=0.
+            decision=None
+            waiting=False
+            psutil.cpu_percent(interval=None)
             with obs.ReqClient(host="127.0.0.1",port=4455,password=password,timeout=5) as client:
                 if not client.send("GetReplayBufferStatus",raw=True)["outputActive"]:
                     raise RuntimeError("Start OBS replay buffer first.")
-                self.notify("Live recognition active: "+game)
+                self.notify("Live recognition active: "+("automatic foreground mode" if entries else game))
                 pending=None
                 while not self.stop_event.is_set():
                     began=time.monotonic()
+                    selected=stable.update(game_registry.resolve(game_registry.foreground_executable(),entries)) if entries else manual
+                    if selected is None:
+                        # Do not analyze desktop/chat or preserve a stale pending event.
+                        pending=None
+                        trigger.hits=0
+                        trigger.last_label=""
+                        if not waiting:
+                            self.notify("Automatic mode paused: no stable supported foreground game.")
+                            waiting=True
+                        self.stop_event.wait(.5)
+                        continue
+                    waiting=False
+                    if selected!=current:
+                        pending=None
+                        trigger.hits=0
+                        trigger.last_label=""
+                        model=hud=None
+                        self.notify("Loading game profile: "+selected.game+" | "+selected.device)
+                        model=core.make_scorer(selected.checkpoint,selected.architecture,selected.device,
+                            profiles.labels(selected.game),selected.classifier,selected.game)
+                        hud=HUD(selected.hud,selected.game) if selected.hud else None
+                        current=selected
+                        scheduler=Scheduler(rate)
+                        last_stats=0.
+                        cycle=0.
+                        # Model loading may take seconds; recheck foreground next cycle.
+                        continue
+                    if self.stop_event.is_set():
+                        break
                     if pending and began>=pending[0]:
                         _,label,score,origin=pending
                         path=save_replay(client,self.stop_event)
                         if path:
-                            meta={"game":game,"candidate_event":label,"score":round(score,4),
+                            meta={"game":current.game,"candidate_event":label,"score":round(score,4),
                                   "source":str(path),"postroll_seconds":postroll,
-                                  "detection":origin,"captured_at":time.time()}
-                            path.with_suffix(".json").write_text(json.dumps(meta,indent=2),encoding="utf-8")
+                                  "detection":origin,"captured_at":time.time(),"inference_device":current.device,"obs_source":current.source}
+                            sidecar=path.with_suffix(".json")
+                            temp=sidecar.with_suffix(".tmp")
+                            temp.write_text(json.dumps(meta,indent=2),encoding="utf-8")
+                            temp.replace(sidecar)
                             self.notify("Replay saved: "+str(path))
                         pending=None
-                    frame=screenshot(client,source)
+                    # Saving may take seconds; recheck focus before taking another image.
+                    if entries and game_registry.resolve(game_registry.foreground_executable(),entries)!=current:
+                        pending=None
+                        trigger.hits=0
+                        trigger.last_label=""
+                        continue
+                    if adaptive and began-last_stats>=2:
+                        try:
+                            stats=client.send("GetStats",raw=True)
+                        except Exception:
+                            stats={}
+                        decision=scheduler.update(stats,psutil.cpu_percent(interval=None),cycle)
+                        last_stats=began
+                    capture_start=time.monotonic()
+                    frame=screenshot(client,current.source)
                     score,label=model.score(cv2.cvtColor(frame,cv2.COLOR_BGR2RGB))
-                    origin="trained event candidate" if classifier else "zero-shot CLIP candidate"
+                    origin="trained event candidate" if current.classifier else "zero-shot CLIP candidate"
                     if hud:
                         match=hud.score(frame)
                         if match and match[0]>score:
                             score,label=match
                             origin="HUD template candidate"
                     now=time.monotonic()
-                    self.notify(f"{label} | score {score:.3f} | inference cycle {(now-began)*1000:.0f} ms")
+                    cycle=now-capture_start
+                    if entries and game_registry.resolve(game_registry.foreground_executable(),entries)!=current:
+                        pending=None
+                        trigger.hits=0
+                        trigger.last_label=""
+                        continue
+                    actual_rate=scheduler.rate if adaptive else rate
+                    reason=decision.reason if adaptive and decision else "fixed"
+                    self.notify(f"{current.game} | {label} | score {score:.3f} | {cycle*1000:.0f} ms | {actual_rate:.2f} samples/s ({reason})")
                     if pending is None and trigger.update(now,score,label):
                         pending=(now+postroll,label,score,origin)
                         self.notify("Candidate detected; saving after post-roll: "+label)
-                    self.stop_event.wait(max(0,1/rate-(time.monotonic()-began)))
+                    delay=max(0,1/actual_rate-(time.monotonic()-began))
+                    if pending:
+                        delay=min(delay,max(0,pending[0]-time.monotonic()))
+                    self.stop_event.wait(delay)
         except Exception as e:
-            self.notify("Live recognition error: "+str(e))
-        finally:
+            self.notify("Live recognition stopped with error: "+str(e))
+        else:
             self.notify("Live recognition stopped.")

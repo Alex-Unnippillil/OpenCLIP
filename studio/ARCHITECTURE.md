@@ -12,3 +12,6 @@ Acceptance plan: test Windows 11 capture with 30/60 fps and each encoder; verify
 
 ## Additional v0.3 components
 OpenVINO static CLIP vision encoder bundles separate vision inference from cached text embeddings; explicit hardware selection refuses silent fallback. User-calibrated HUD templates can supersede semantic candidates, and offline audio loudness contributes weak evidence. The cinematic director can add frame-conditioned text using an installed local Ollama vision model. VACE reference image, compatible LoRA, raw/Canny control and persistent job options are supported. These require real target-device validation; they do not demonstrate Lenovo parity or trained game event classification.
+
+
+Automatic mode resolves exact foreground executable aliases against a user-supplied local registry, pauses on unknown foreground windows, and reloads the per-game model configuration only after stable observations. It does not change the OBS program scene. Adaptive inference pacing uses OBS GetStats counter deltas, host CPU and inference cycle time; it bounds sampling rather than manipulating firmware or power limits. Real hardware acceptance testing is still needed.

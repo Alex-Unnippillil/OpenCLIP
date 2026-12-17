@@ -223,8 +223,8 @@ class App(tk.Tk):
         return self.paths[sel[0]]
 
     def start_record(self):
-        if self.busy:
-            raise RuntimeError("Finish the current processing job before recording.")
+        if self.busy or self.monitor.running:
+            raise RuntimeError("Finish the current job and stop live AI before recording.")
         if messagebox.askyesno("Screen recording", "Capture your desktop, potentially including private information?"):
             path = self.recorder.start(int(self.fps.get()),self.encoder.get(),self.audio.get())
             self.status.set("Recording: "+path.name)
@@ -457,6 +457,8 @@ class App(tk.Tk):
     def obs_action(self,action):
         if self.recorder.proc is not None:
             raise RuntimeError("Stop the built-in capture before controlling OBS.")
+        if self.monitor.running and action!="status":
+            raise RuntimeError("Stop live AI before changing OBS recording or replay state.")
         if action in ("start_record","start_replay") and not messagebox.askyesno("OBS capture","Start capturing the configured OBS scene?"):
             return
         password=self.obs_password.get()
@@ -478,6 +480,11 @@ class App(tk.Tk):
         p=self.page("Live AI","Sample a configured OBS game source with local CLIP and save replay candidates automatically. Start the OBS replay buffer first.")
         self.live_game=tk.StringVar(value="League of Legends")
         ttk.Combobox(p,textvariable=self.live_game,values=list(profiles.PROFILES),state="readonly").pack(fill="x",pady=5)
+        self.auto_game=tk.BooleanVar(value=False)
+        self.adaptive_live=tk.BooleanVar(value=True)
+        ttk.Checkbutton(p,text="Automatically identify foreground game from registry",variable=self.auto_game).pack(anchor="w")
+        self.game_registry=self.field(p,"Game registry JSON","","file")
+        ttk.Checkbutton(p,text="Adaptive sampling (OBS/CPU pressure)",variable=self.adaptive_live).pack(anchor="w")
         self.live_source=self.field(p,"OBS source (blank=current scene)","")
         self.live_device=self.field(p,"Device (cpu/cuda/ov:NPU)","cpu")
         self.hud_config=self.field(p,"Optional HUD JSON","","file")
@@ -496,9 +503,12 @@ class App(tk.Tk):
             raise RuntimeError("Stop active Studio jobs or built-in recording first.")
         if not messagebox.askyesno("Live recognition","Analyze the selected OBS source and automatically save replay clips locally?"):
             return
+        registry=self.game_registry.get() if self.auto_game.get() else ""
+        if self.auto_game.get() and not registry:
+            raise ValueError("Select a game registry JSON for automatic mode.")
         self.monitor.start(self.obs_password.get(),self.live_source.get(),self.live_game.get(),
                            self.checkpoint.get(),self.arch.get(),self.live_device.get(),float(self.live_rate.get()),
-                           float(self.live_threshold.get()),float(self.live_post.get()),float(self.live_cooldown.get()),self.hud_config.get(),self.event_classifier.get())
+                           float(self.live_threshold.get()),float(self.live_post.get()),float(self.live_cooldown.get()),self.hud_config.get(),self.event_classifier.get(),registry,self.adaptive_live.get())
 
     def cinematic_page(self):
         p=self.page("Anime film","Generate complete short multi-shot anime films with a built-in local Wan VACE graph. Install models in ComfyUI first.")
