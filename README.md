@@ -23,6 +23,8 @@ The [existing Studio](studio/README.md) provides the Windows desktop interface a
 
 This is an original reference implementation. Its prompts, scoring equation, FFmpeg design and OpenVINO routing are independent engineering choices. No Lenovo binaries, checkpoints, private interfaces, gameplay or account credentials are distributed. There is no claim of OEM parity. Model and source licenses still apply. This repository currently has no project license file.
 
+In PowerShell use `gcm.exe` or `game-clip-master` when the engine environment is active. PowerShell reserves the short name `gcm` for `Get-Command`. The examples use the executable path directly.
+
 ### Windows 11 quick start
 
 Use x64 Python 3.12 with the `py` launcher and Git. Python 3.11–3.13 are supported. From a fresh PowerShell window inspect the package details first.

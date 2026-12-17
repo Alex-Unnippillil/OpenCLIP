@@ -11,6 +11,7 @@ requires-python = ">=3.11,<3.14"
 dependencies = ["numpy>=1.26,<3", "Pillow>=10", "packaging>=24", "jsonschema>=4.21,<5"]
 
 [project.scripts]
+game-clip-master = "game_clip_master.cli:main"
 gcm = "game_clip_master.cli:main"
 
 [project.optional-dependencies]

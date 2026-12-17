@@ -4,6 +4,9 @@
 *.key
 *.pfx
 *.token
+*.tokens
+token
+hf_token
 *token*.json
 tokens*
 credentials*

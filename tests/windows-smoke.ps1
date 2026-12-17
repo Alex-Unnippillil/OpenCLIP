@@ -27,3 +27,15 @@ if (!$failed) { throw 'Unexpected report overwrite' }
 & (Join-Path $tools 'Inspect-LegionGamingAI.ps1') -Roots $scratch -Output (
     Join-Path $scratch 'processes.json') -ProcessPattern '^NoSuchGameClipProcess$'
 if ((Get-FileHash $inputFile).Hash -ne $original) { throw 'Source file changed' }
+
+# Feed one explicit recording through the same executable and JSON path used for Studio.
+$originalLocal = $env:LOCALAPPDATA
+try {
+    $env:LOCALAPPDATA = $scratch
+    $sample = Join-Path $scratch 'demo recording.mp4'
+    ffmpeg -v error -f lavfi -i 'testsrc2=size=96x64:rate=10:duration=2' -c:v libx264 $sample
+    if ($LASTEXITCODE -ne 0) { throw 'Synthetic video generation failed' }
+    & (Join-Path $tools 'Scan-StudioRecording.ps1') -Source $sample -MarkAt 1
+    $outputs = @(Get-ChildItem (Join-Path $scratch 'OpenCLIP-Gaming-Studio\exports') -Filter '*.mp4')
+    if ($outputs.Count -ne 1) { throw 'Studio export handoff failed' }
+} finally { $env:LOCALAPPDATA = $originalLocal }
