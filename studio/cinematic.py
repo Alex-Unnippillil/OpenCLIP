@@ -12,18 +12,21 @@ import time
 import uuid
 import core
 import profiles
+import director
 
 def atomic(path,data):
     tmp=path.with_suffix(".tmp")
     tmp.write_text(json.dumps(data,indent=2),encoding="utf-8")
     tmp.replace(path)
 
-def graph(video,prompt,seed,unet,encoder,vae,width=832,height=480,frames=49,steps=20):
+def graph(video,prompt,seed,unet,encoder,vae,width=832,height=480,frames=49,steps=20,reference="",lora="",strength=.75,control="canny"):
     if frames<5 or frames>81 or (frames-1)%4 or width%16 or height%16:
         raise ValueError("VACE requires 4n+1 frames and dimensions divisible by 16.")
     def n(cls,**inputs):
         return {"class_type":cls,"inputs":inputs}
-    return {
+    if control not in ("canny","source") or not 0<=strength<=1.5:
+        raise ValueError("Invalid control or LoRA strength.")
+    nodes = {
         "1":n("UNETLoader",unet_name=unet,weight_dtype="default"),
         "2":n("CLIPLoader",clip_name=encoder,type="wan",device="default"),
         "3":n("VAELoader",vae_name=vae),
@@ -42,6 +45,43 @@ def graph(video,prompt,seed,unet,encoder,vae,width=832,height=480,frames=49,step
         "14":n("CreateVideo",images=["13",0],fps=16.0,codec="none",bit_depth="auto",chroma_subsampling="auto",color_space="sRGB"),
         "15":n("SaveVideo",video=["14",0],filename_prefix="OpenCLIP/anime",format="mp4",**{"format.codec":"h264"}),
     }
+    if control=="source":
+        nodes["9"]["inputs"]["control_video"]=["5",0]
+        del nodes["6"]
+    if reference:
+        nodes["16"]=n("LoadImage",image=reference)
+        nodes["9"]["inputs"]["reference_image"]=["16",0]
+    if lora:
+        nodes["17"]=n("LoraLoaderModelOnly",model=["1",0],lora_name=lora,strength_model=strength)
+        nodes["10"]["inputs"]["model"]=["17",0]
+    return nodes
+
+def validate_graph(nodes,catalog):
+    """Check node types and installed model choices against the local server."""
+    missing={n["class_type"] for n in nodes.values()}-set(catalog)
+    if missing:
+        raise RuntimeError("Missing ComfyUI nodes: "+", ".join(sorted(missing)))
+    for key,field in (("1","unet_name"),("2","clip_name"),("3","vae_name"),("17","lora_name")):
+        if key not in nodes:
+            continue
+        node=nodes[key]
+        schema=catalog[node["class_type"]].get("input",{})
+        entry=schema.get("required",{}).get(field)
+        if isinstance(entry,list) and entry and isinstance(entry[0],list):
+            if node["inputs"][field] not in entry[0]:
+                raise RuntimeError(f"Model not installed in ComfyUI: {node['inputs'][field]}")
+    # Older SaveVideo uses a flat codec selector; newer uses dynamic format.codec.
+    schema=catalog["SaveVideo"].get("input",{}).get("required",{})
+    if "codec" in schema and "format.codec" not in schema:
+        nodes["15"]["inputs"]["codec"]=nodes["15"]["inputs"].pop("format.codec")
+    # Older CreateVideo has no advanced color/codec options.
+    schema=catalog["CreateVideo"].get("input",{})
+    known=set(schema.get("required",{}))|set(schema.get("optional",{}))
+    if known:
+        for k in ("codec","bit_depth","chroma_subsampling","color_space"):
+            if k not in known:
+                nodes["14"]["inputs"].pop(k,None)
+    return nodes
 
 def plan(total,highlights,max_shots=3,seconds=3.0):
     if not math.isfinite(total) or total<=0 or not 1<=max_shots<=10 or not 1<=seconds<=5:
@@ -121,7 +161,7 @@ def assemble(paths,folder,source=None,shots=None):
               "-i",str(concat),"-c","copy","-movflags","+faststart",str(out)],600)
     return out
 
-def new_job(source,game,highlights,input_dir,output_dir,style,unet,encoder,vae,max_shots=3,job_key=None):
+def new_job(source,game,highlights,input_dir,output_dir,style,unet,encoder,vae,max_shots=3,job_key=None,reference="",lora="",strength=.75,control="canny",director_model=""):
     source=core.media_path(source)
     profiles.profile(game)
     inp,out=Path(input_dir).resolve(),Path(output_dir).resolve()
@@ -135,9 +175,17 @@ def new_job(source,game,highlights,input_dir,output_dir,style,unet,encoder,vae,m
     # Snapshot input: subsequent resume cannot silently use edited source.
     snapshot=folder/("source"+source.suffix.lower())
     shutil.copy2(source,snapshot)
+    reference_copy=""
+    if reference:
+        from PIL import Image
+        reference_copy=str(folder/"reference.png")
+        with Image.open(reference) as im:
+            im.thumbnail((1536,1536))
+            im.convert("RGB").save(reference_copy)
     data={"schema":1,"source":str(snapshot),"game":game,"style":style,"input_dir":str(inp),
           "output_dir":str(out),"models":[unet,encoder,vae],"seed":int(uuid.uuid4().hex[:8],16),
-          "shots":plan(core.duration(snapshot),highlights,max_shots),"state":"ready"}
+          "shots":plan(core.duration(snapshot),highlights,max_shots),"state":"ready",
+          "options":{"reference":reference_copy,"lora":lora,"strength":strength,"control":control,"director_model":director_model}}
     manifest=folder/"job.json"
     atomic(manifest,data)
     return manifest
@@ -162,10 +210,13 @@ def execute(manifest,progress=lambda s:None,timeout=7200):
         inputs=Path(data["input_dir"]).resolve()
         outputs=Path(data["output_dir"]).resolve()
         catalog=core.local_json(8188,"/object_info",timeout=60)
-        required={v["class_type"] for v in graph("x.mp4","x",1,*data["models"]).values()}
-        missing=required-set(catalog)
-        if missing:
-            raise RuntimeError("Missing ComfyUI nodes: "+", ".join(sorted(missing)))
+        opts=data.get("options",{})
+        reference=opts.get("reference","")
+        ref_name=f"openclip-{folder.name}-reference.png" if reference else ""
+        graph_opts={"reference":ref_name,"lora":opts.get("lora",""),"strength":opts.get("strength",.75),"control":opts.get("control","canny")}
+        validate_graph(graph("x.mp4","x",1,*data["models"],**graph_opts),catalog)
+        if reference:
+            shutil.copy2(reference,inputs/ref_name)
         paths=[]
         for i,shot in enumerate(data["shots"]):
             progress(f"Shot {i+1}/{len(data['shots'])}: {shot['state']}")
@@ -180,9 +231,12 @@ def execute(manifest,progress=lambda s:None,timeout=7200):
                 target=inputs/f"openclip-{folder.name}-{i:03}.mp4"
                 prepare(source,shot,target,49)
                 prompt=profiles.direction(data["game"],shot["event"],data["style"])
+                if opts.get("director_model"):
+                    prompt=director.refine(opts["director_model"],source,shot,prompt)
+                nodes=validate_graph(graph(target.name,prompt,data["seed"],*data["models"],**graph_opts),catalog)
                 shot.update(state="submitting",input=str(target),prompt=prompt)
                 atomic(manifest,data)
-                response=core.local_json(8188,"/prompt",{"prompt":graph(target.name,prompt,data["seed"],*data["models"]),
+                response=core.local_json(8188,"/prompt",{"prompt":nodes,
                     "client_id":folder.name},timeout=60)
                 shot.update(state="submitted",prompt_id=response["prompt_id"])
                 atomic(manifest,data)
@@ -225,7 +279,7 @@ def replay_jobs():
             continue
         try:
             meta=json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
-            if meta.get("detection")!="zero-shot CLIP candidate" or meta.get("game") not in profiles.PROFILES:
+            if meta.get("detection") not in ("zero-shot CLIP candidate","HUD template candidate") or meta.get("game") not in profiles.PROFILES:
                 continue
             if not isinstance(meta.get("candidate_event"),str):
                 continue
@@ -234,7 +288,7 @@ def replay_jobs():
             continue
     return sorted(jobs,key=lambda pair:pair[0].stat().st_mtime)
 
-def batch_replays(input_dir,output_dir,style,models,progress=lambda s:None,limit=10):
+def batch_replays(input_dir,output_dir,style,models,progress=lambda s:None,limit=10,**options):
     if not 1<=limit<=50:
         raise ValueError("Batch limit must be 1–50.")
     finals=[]
@@ -257,6 +311,6 @@ def batch_replays(input_dir,output_dir,style,models,progress=lambda s:None,limit
             start,end=0,min(total,3)
         h=core.Highlight(start,end,float(meta.get("score",0)),meta["candidate_event"])
         progress("Replay: "+source.name+" | "+meta["game"])
-        manifest=new_job(source,meta["game"],[h],input_dir,output_dir,style,*models,max_shots=1,job_key=key)
+        manifest=new_job(source,meta["game"],[h],input_dir,output_dir,style,*models,max_shots=1,job_key=key,**options)
         finals.append(execute(manifest,progress))
     return finals

@@ -286,6 +286,38 @@ class App(tk.Tk):
         ttk.Combobox(r,textvariable=self.style,values=list(core.STYLES),state="readonly",width=25).pack(side="left",padx=8)
         ttk.Checkbutton(r,text="Vertical 9:16",variable=self.vertical).pack(side="left")
         self.buttons(p,[("Export interval",self.export),("Export montage",self.export_montage),("Save highlight JSON",self.save_highlights)])
+        self.buttons(p,[("Add interval",lambda:self.edit_timeline("add")),("Update selected",lambda:self.edit_timeline("update")),("Remove",lambda:self.edit_timeline("remove")),("Move up",lambda:self.edit_timeline("up")),("Move down",lambda:self.edit_timeline("down"))])
+
+    def edit_timeline(self,action):
+        if self.busy:
+            raise RuntimeError("Finish the active job first.")
+        source=self.get_source()
+        sel=self.tree.selection()
+        index=int(sel[0]) if sel else None
+        if action in ("add","update"):
+            if action=="update" and index is None:
+                raise ValueError("Select a clip first.")
+            a,b=core.bounds(float(self.start.get()),float(self.end.get()),core.duration(source))
+            if action=="add":
+                self.highlights.append(core.Highlight(a,b,1.0,"manual interval"))
+                index=len(self.highlights)-1
+            else:
+                old=self.highlights[index]
+                self.highlights[index]=core.Highlight(a,b,old.score,old.label)
+        else:
+            if index is None:
+                raise ValueError("Select a clip first.")
+            if action=="remove":
+                self.highlights.pop(index)
+                index=min(index,len(self.highlights)-1)
+            else:
+                target=index+(-1 if action=="up" else 1)
+                if 0<=target<len(self.highlights):
+                    self.highlights[index],self.highlights[target]=self.highlights[target],self.highlights[index]
+                    index=target
+        self.render_highlights()
+        if index is not None and index>=0 and index<len(self.highlights):
+            self.tree.selection_set(str(index))
 
     def choose_source(self):
         p = filedialog.askopenfilename(filetypes=[("Video","*.mp4 *.mkv *.mov *.avi *.webm")])
@@ -477,19 +509,30 @@ class App(tk.Tk):
         self.film_encoder=self.field(p,"Text encoder","umt5_xxl_fp8_e4m3fn_scaled.safetensors")
         self.film_vae=self.field(p,"VAE","wan_2.1_vae.safetensors")
         self.film_style=self.field(p,"Art direction","Cinematic hand-drawn fantasy anime")
+        self.film_reference=self.field(p,"Reference image (optional)","","file")
+        self.film_lora=self.field(p,"Compatible LoRA (optional)","")
+        self.film_strength=self.field(p,"LoRA strength","0.75")
+        self.film_control=self.field(p,"Control (canny/source)","canny")
+        self.film_director=self.field(p,"Ollama vision director","")
         self.film_count=self.field(p,"Maximum shots","3")
         self.film_status=tk.StringVar(value="Select a video and optionally analyze highlights in Clip master.")
         ttk.Label(p,textvariable=self.film_status,wraplength=850).pack(fill="x",pady=8)
         self.buttons(p,[("Generate film",self.start_film),("Process live replay queue",self.batch_films),("Resume job.json",self.resume_film)])
 
+    def film_options(self):
+        return {"reference":self.film_reference.get(),"lora":self.film_lora.get(),
+                "strength":float(self.film_strength.get()),"control":self.film_control.get(),
+                "director_model":self.film_director.get()}
+
     def batch_films(self):
         self.processing_allowed()
         inp,out,style=self.film_input.get(),self.film_output.get(),self.film_style.get()
         models=(self.film_unet.get(),self.film_encoder.get(),self.film_vae.get())
+        options=self.film_options()
         if not messagebox.askyesno("Process replay queue","Process up to ten pending live replays into local anime films? Stop OBS capture and gameplay first."):
             return
         def process():
-            return cinematic.batch_replays(inp,out,style,models,lambda msg:self.events.put(("progress",None,msg)))
+            return cinematic.batch_replays(inp,out,style,models,lambda msg:self.events.put(("progress",None,msg)),**options)
         def done(paths):
             self.refresh_library()
             self.film_status.set(f"Completed {len(paths)} pending replay films. See export folder.")
@@ -517,13 +560,14 @@ class App(tk.Tk):
         inp,out,style=self.film_input.get(),self.film_output.get(),self.film_style.get()
         models=(self.film_unet.get(),self.film_encoder.get(),self.film_vae.get())
         count=int(self.film_count.get())
+        options=self.film_options()
         if not messagebox.askyesno("Generate anime film","Run local video diffusion after closing or pausing gameplay and stopping OBS capture?"):
             return
         def process():
             hs=clips or core.analyze(source,count,1,cp,arch,device,progress=lambda msg:self.events.put(("progress",None,msg)),game=game,audio=audio)
             if event:
                 hs=[core.Highlight(h.start,h.end,h.score,event) for h in hs]
-            manifest=cinematic.new_job(source,game,hs,inp,out,style,*models,max_shots=count)
+            manifest=cinematic.new_job(source,game,hs,inp,out,style,*models,max_shots=count,**options)
             self.events.put(("progress",None,"Manifest: "+str(manifest)))
             return cinematic.execute(manifest,lambda msg:self.events.put(("progress",None,msg)))
         self.work(process,self.film_done)

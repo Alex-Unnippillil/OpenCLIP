@@ -37,6 +37,23 @@ class AdvancedTests(unittest.TestCase):
         self.assertEqual(g["15"]["inputs"]["format.codec"],"h264")
         with self.assertRaises(ValueError):
             cinematic.graph("x","p",1,"u","e","v",frames=50)
+    def test_reference_lora_and_schema(self):
+        g=cinematic.graph("input.mp4","anime",42,"unet","encoder","vae",
+                          reference="reference.png",lora="style.safetensors",control="source")
+        self.assertEqual(g["9"]["inputs"]["reference_image"],["16",0])
+        self.assertEqual(g["9"]["inputs"]["control_video"],["5",0])
+        self.assertEqual(g["10"]["inputs"]["model"],["17",0])
+        self.assertNotIn("6",g)
+        catalog={node["class_type"]:{} for node in g.values()}
+        catalog["SaveVideo"]={"input":{"required":{"codec":["COMBO"]}}}
+        catalog["CreateVideo"]={"input":{"required":{"images":["IMAGE"],"fps":["FLOAT"]}}}
+        cinematic.validate_graph(g,catalog)
+        self.assertEqual(g["15"]["inputs"]["codec"],"h264")
+        self.assertNotIn("codec",g["14"]["inputs"])
+        catalog["UNETLoader"]={"input":{"required":{"unet_name":[["different"]]}}}
+        with self.assertRaises(RuntimeError):
+            cinematic.validate_graph(g,catalog)
+
     def test_output_containment(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d)/"outputs"
