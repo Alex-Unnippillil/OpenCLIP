@@ -70,6 +70,22 @@ class Store:
             )
         return result
 
+    def details(self, session):
+        def query(sql):
+            cursor = self.db.execute(sql, (session,))
+            keys = [column[0] for column in cursor.description]
+            return [dict(zip(keys, row, strict=True)) for row in cursor]
+
+        data = query("SELECT * FROM sessions WHERE id=?")
+        if not data:
+            raise ValueError("Unknown session")
+        return data[0] | {
+            "events": query(
+                "SELECT time,label,score,start,end,path FROM events WHERE session_id=? ORDER BY time,id"
+            ),
+            "exports": query("SELECT created_utc,path FROM exports WHERE project=? ORDER BY id"),
+        }
+
     def score(self, sample, label, decision):
         self.db.execute(
             "INSERT INTO scores VALUES(?,?,?,?,?,?,?)",
@@ -110,9 +126,12 @@ class Store:
     def __exit__(self, kind, exc, tb):
         try:
             if self.session:
+                status = "failed" if kind else "finished"
+                if isinstance(exc, (InterruptedError, KeyboardInterrupt)):
+                    status = "cancelled"
                 self.db.execute(
                     "UPDATE sessions SET ended_utc=CURRENT_TIMESTAMP,status=? WHERE id=?",
-                    ("failed" if kind else "finished", self.session),
+                    (status, self.session),
                 )
             self.db.commit()
         finally:

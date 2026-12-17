@@ -1,6 +1,6 @@
 # Read-only diagnostics
 
-Run in an ordinary 64-bit Windows PowerShell session from the checkout. Choose an existing report directory outside the scanned installation. The tools never start proprietary executables, inject code, take process dumps, attach a debugger, change services or registry entries, or load discovered DLLs or model weights. They create new reports and refuse to replace existing files. The installation helper is separate and does install packages.
+Run in an ordinary 64-bit Windows PowerShell session from the checkout. Choose an existing report directory outside every scanned installation folder. The PowerShell tools reject network drives, links and junctions in the supplied paths. They skip reparse points during traversal. The tools never start proprietary executables, inject code, take process dumps, attach a debugger, change services or registry entries, or load discovered DLLs or model weights. They create new reports and refuse to replace existing files. The installation helper is separate and does install packages.
 
 ```powershell
 $reports = Join-Path $env:LOCALAPPDATA ("GCM-reports-" + [guid]::NewGuid().ToString())
@@ -23,7 +23,7 @@ Model extensions are leads. An XML or BIN file alone does not establish any arch
 
 ## ONNX metadata
 
-Use `.\tools\Install-GCM.ps1` for the inspector dependency. Only examine files you are authorized to inspect. The Python tool parses the protobuf in memory, leaves external tensor files unopened and does not instantiate an inference session.
+The offline kit and the source installer both include the inspector dependency. Only examine files you are authorized to inspect. The Python tool parses the protobuf in memory, leaves external tensor files unopened and does not instantiate an inference session.
 
 ```powershell
 .\.venv-gcm\Scripts\python.exe .\tools\inspect_onnx.py .\model.onnx --output "$reports\graph.json"

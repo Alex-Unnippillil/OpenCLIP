@@ -60,6 +60,7 @@ def resolve(home, key, verify=True):
     path = local_path(data.get("path") or "")
     if not path.is_absolute() or path.suffix.lower() not in (".safetensors", ".bin"):
         raise ValueError("Invalid local checkpoint path")
+    local_path(path.resolve())
     if not isinstance(data.get("sha256"), str) or len(data["sha256"]) != 64:
         raise ValueError("Missing SHA-256 fingerprint")
     if path.stat().st_size != data.get("bytes") or verify and digest(path) != data.get("sha256"):

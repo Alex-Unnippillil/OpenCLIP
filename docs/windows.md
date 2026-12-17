@@ -2,6 +2,19 @@
 
 Use a standard Windows 11 x64 account. Install Git, a supported Python 3.11–3.13 x64 with the Python launcher and App Installer. The tested CI configuration uses Python 3.12 for Windows. Keep Studio's `studio\.venv` separate.
 
+## Install the offline kit
+
+For the model-free desktop or an already exported OpenVINO bundle, use the **Game-Clip-Master-Windows-x64-Python312** artifact from a successful Game Clip Master CI run on this repository. Download while connected. Extract it into a new writable local directory. Install x64 Python 3.12 with Tcl/Tk and FFmpeg separately. From PowerShell in the extracted folder run the following.
+
+```powershell
+.\tools\Install-Offline.ps1
+.\Game-Clip-Master.cmd
+```
+
+The installer checks each wheel against the included SHA-256 manifest and installs with `--no-index`. The manifest detects damage. Verify the artifact source before use. If PowerShell blocks downloaded scripts, follow the machine's script policy. A Git checkout is another installation route. The kit contains no gameplay, models or GPU drivers. For optional PyTorch features, use the source installer in a separate folder.
+
+To build your own kit on Windows x64 with Python 3.12 on PATH, run `.\tools\Build-OfflineKit.ps1 -Destination C:\Temp\GCM-offline` from a source checkout with package index access. The destination must be new.
+
 ## Verify the media tools
 
 ```powershell
@@ -50,16 +63,31 @@ The [torch index](https://download.pytorch.org/whl/cu132/torch/) and [torchvisio
 
 ## Model provisioning
 
-The first command below explicitly allows a Hugging Face download. Run it once while connected, then test a scan offline with an existing local recording. The default cache belongs to your user account. Choose `HF_HOME` before provisioning if you need a different disk. Keep the same setting for later sessions.
+Use the source installation with the CUDA extra for PyTorch features. Run **prepare-model** once per model while connected. This explicit step can contact Hugging Face and, for CLAP, the tokenizer vocabulary host. Check the model licenses and download permissions first. Use a stable HF_HOME if you choose a custom cache disk.
 
 ```powershell
 & $gcm prepare-model --model openclip
-& $gcm scan-file .\recording.mp4 --vision openclip --sample-fps 4 --audio
 & $gcm prepare-model --model mobileclip2
-& $gcm scan-file .\recording.mp4 --vision mobileclip2 --device cpu
+& $gcm prepare-model --model clap
+& $gcm models --verify
 ```
 
-If a cached model is missing, provision it explicitly. Standard engine model loading sets Hugging Face offline mode before importing OpenCLIP. Provisioning failures are surfaced. Check model licenses separately.
+Each successful preparation runs a CPU inference check and saves a model name, pretrained configuration, local file path, size and SHA-256 under the engine's `models` folder. The CLAP record includes prompt token IDs. The files must remain available. Re-run preparation if upgrading from the earlier cache-only implementation or moving a model. Use the same `--home` for preparation, verification, conversion and inference.
+
+For a trusted local OpenAI ViT-B-32 or MobileCLIP2-S0 checkpoint, use `--checkpoint` and optionally supply a trusted digest with `--sha256`. The checkpoint must match the selected configuration. Local vision registration uses a .safetensors file and makes no model download.
+
+```powershell
+& $gcm prepare-model --model openclip --checkpoint C:\Models\vit-b-32.safetensors
+```
+
+Disconnect and try these examples with your own recording. The engine checks the local file digest before inference. Use `--device cpu` for PyTorch inference without CUDA. CLAP replaces RMS scoring and requires audio. The HUD coordinates specify a rectangle as fractions from the top left.
+
+```powershell
+& $gcm scan-file .\recording.mp4 --vision openclip --sample-fps 4 --audio
+& $gcm scan-file .\recording.mp4 --vision mobileclip2 --device cpu
+& $gcm scan-file .\recording.mp4 --vision openclip --clap --hud-region 0.25 0.05 0.75 0.2
+& $gcm history --limit 5
+```
 
 ## Optional OpenVINO
 
@@ -87,7 +115,7 @@ The project declares pairwise conflicts for uv. Plain pip extras are additive an
 
 ## Hardware checklist
 
-1. **Driver and kernel.** Run `doctor --require-target`. Check the RTX 5080 name, `sm_120`, CUDA API, a passing matmul and FFmpeg versions. This gate covers the core CUDA and media prerequisites. It does not certify every optional backend.
+1. **Driver and kernel.** Run `doctor --require-target --probe-encoders`. Check the RTX 5080 name, `sm_120`, CUDA API, a passing matmul and FFmpeg versions. Both FFmpeg and ffprobe must meet the version floor. The optional encoder trials report a separate result for each two-frame 1080p30 test and show any libx264 fallback. This gate covers the core CUDA and media prerequisites. It does not certify every optional backend.
 2. **Capture and NVENC.** Test both adapters and all three codecs using the loop below. Verify `encoder` matches the request. A working CPU fallback is reported as `libx264`. Inspect each eight-second clip for the marked instant and five seconds of pre-roll. Start with SDR borderless gameplay. Protected content, HDR tone mapping and exclusive fullscreen may behave differently.
 3. **NPU and offline models.** Compare the same recording with OpenCLIP and the exported bundle while disconnected. Confirm which device was selected. Check CPU fallback on a machine without an Intel accelerator. Compare event timestamps and false positives before tuning.
 4. **Sound and editing.** List inputs via `& $py -m sounddevice`. Use `--audio-device 2` only if 2 is the intended input and supports mono 48 kHz. Check synchronization using a visible and audible cue. Verify landscape and portrait exports. Audio input is opt-in. Use a suitable Windows recording endpoint for game sound or import a recording from OBS.
@@ -101,3 +129,7 @@ foreach ($backend in @("dxcam","windows-capture")) {
     }
 }
 ```
+
+## Optional real model smoke test
+
+In an environment with the project's PyTorch, TorchVision, OpenCLIP and OpenVINO versions, run `python tests/model_smoke.py` from the checkout. The test builds real networks on CPU using random weights, local safetensors and synthetic image, token and audio inputs. It checks model registration, image and audio inference and numerical agreement after OpenVINO conversion. Allow several GB of RAM and temporary space. No pretrained weights are downloaded. This checks software interoperability. Accuracy, frame-time impact and hardware acceleration require separate measurements on the target PC.

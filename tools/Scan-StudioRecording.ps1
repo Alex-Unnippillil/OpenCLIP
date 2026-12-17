@@ -2,14 +2,20 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory=$true)][string]$Source,
-    [ValidateSet('motion','openclip','mobileclip2')][string]$Vision = 'motion',
+    [ValidateSet('motion','openclip','mobileclip2','openvino')][string]$Vision = 'motion',
+    [ValidateSet('cpu','cuda')][string]$Device = 'cuda',
+    [string]$Bundle,
     [ValidateSet('16:9','9:16')][string]$Ratio = '16:9',
     [double]$MarkAt = -1
 )
 $ErrorActionPreference = 'Stop'
 $engine = Join-Path (Split-Path -Parent $PSScriptRoot) '.venv-gcm\Scripts\gcm.exe'
 if (!(Test-Path -LiteralPath $engine)) { throw 'Run tools\Install-GCM.ps1 first.' }
-$arguments = @('scan-file',(Get-Item -LiteralPath $Source).FullName,'--vision',$Vision,'--ratio',$Ratio,'--audio')
+$arguments = @('scan-file',$Source,'--vision',$Vision,'--device',$Device,'--ratio',$Ratio,'--audio')
+if ($Vision -eq 'openvino') {
+    if (!$Bundle) { throw 'Supply the local OpenVINO bundle directory.' }
+    $arguments += @('--bundle',$Bundle)
+}
 if ($MarkAt -ge 0) {
     $arguments += @('--mark-at',$MarkAt.ToString([Globalization.CultureInfo]::InvariantCulture))
 }

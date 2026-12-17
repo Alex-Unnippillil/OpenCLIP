@@ -2,26 +2,36 @@
 
 Independent, local-first Windows gaming and AI video workstation. Not affiliated with Lenovo or OpenCLIP maintainers. No proprietary Lenovo files, models or assets are redistributed.
 
-**Windows 11 quick launch** — Install Python 3.12 x64 with Tcl/Tk and FFmpeg with ffprobe. From a source checkout run `.\tools\Install-GCM.ps1` in PowerShell. From the extracted **Game-Clip-Master-Windows-x64-Python312** GitHub Actions artifact run `.\tools\Install-Offline.ps1` instead. Use a fresh, writable local folder. The artifact includes the engine, Windows capture, OpenVINO and diagnostic wheels. It needs no package index. It excludes Python, FFmpeg, Studio and pretrained weights.
+## Start on Windows 11
 
-Double-click **Game-Clip-Master.cmd**. Choose a local recording, enter a mark in seconds and click **Scan recording**. Preview the result, adjust the in and out points, and export an MP4. To try a live replay, use **Start replay**, **Mark now**, then **Stop**. Capture includes the entire selected monitor. An empty audio ID leaves live audio off. No model or account is required for motion detection.
+Install **Python 3.12 x64** with Tcl/Tk, the Python launcher, and **FFmpeg** with ffprobe on PATH. Choose a fresh local folder with write access.
 
-For the optional OBS, local assistant and video generation tools, see [Gaming Studio](studio/README.md) in the source checkout. Each desktop app has a separate environment.
-
-## Game Clip Master
-
-The [existing Studio](studio/README.md) provides the Windows desktop interface and OBS controls. The separate **Game Clip Master** engine adds compressed replay capture, offline analysis, SQLite history, JSON editing and read-only diagnostics. It uses its own Python environment. Studio's OpenCLIP 3.x requirements remain independent of this engine's 4.x stack.
-
-| Goal | Start here |
+| Installation | PowerShell command from the project folder |
 | --- | --- |
-| Verify an installation | [Windows setup](docs/windows.md) and `gcm.exe doctor` |
-| Reopen a previous scan | Desktop **Sessions** or `gcm.exe history` |
-| Verify local AI checkpoints | Desktop **System** or `gcm.exe models --verify` |
-| Try a local recording | `gcm scan-file` and `gcm render-edl` |
-| Record an event | `gcm run-live` with a finite duration or Ctrl+C |
-| Inventory an existing Legion installation | [Read-only diagnostics](docs/diagnostics.md) |
-| Extend the detectors | [Signal timing, scoring and model hooks](docs/architecture.md) |
-| Validate a physical PC | [Hardware checklist](docs/windows.md#hardware-checklist) |
+| Extracted Game-Clip-Master-Windows-x64-Python312 kit from [GitHub Actions](https://github.com/Alex-Unnippillil/OpenCLIP/actions) | `.\tools\Install-Offline.ps1` |
+| [Source checkout](docs/windows.md) | `.\tools\Install-GCM.ps1` |
+| Source with CUDA and OpenVINO for [optional AI models](docs/windows.md#model-provisioning) | `.\tools\Install-GCM.ps1 -Cuda -OpenVINO` |
+
+The offline kit includes the engine, desktop, Windows capture, OpenVINO and diagnostic wheels. Python, FFmpeg, Studio, PyTorch and pretrained weights are separate. Installation from source uses the package index. Normal launches do no provisioning.
+
+Double-click **Game-Clip-Master.cmd** or run `.\.venv-gcm\Scripts\gcm.exe desktop`.
+
+1. Choose **Capture** and browse to a local recording. Enter a mark inside it in seconds. Use **Scan recording**. The default motion heuristic needs no model or account.
+2. In **Review & export**, pick a clip, preview its first frame, adjust the in and out points in seconds and click **Apply trim**. Reorder or remove clips, choose 16:9 or 9:16 and export a new MP4. **Save a copy** saves an editable JSON timeline.
+3. **Sessions** reopens the original scan. Each export also saves the edited list in the local `edits` folder. **System** shows the last scan result, session details, device checks, model verification or input device IDs.
+
+For live use, select the monitor (numbered from zero), then **Start replay**, **Mark now** and **Stop**. Enable Ctrl+Alt+F8 before starting to mark a moment without switching windows. Capture includes the entire monitor. Leave the live audio ID empty for silent capture. A selected input can be a microphone. The audio scoring switch controls detection. Existing file audio is preserved during export regardless of that switch.
+
+| Goal | Guide or command |
+| --- | --- |
+| Check the hardware | [Windows checklist](docs/windows.md#hardware-checklist) and `gcm.exe doctor --probe-encoders` |
+| List sessions and inspect event times | `gcm.exe history` and `gcm.exe history --session ID` |
+| Check local AI weights | `gcm.exe models --verify` |
+| Inspect an existing Legion installation | [Read-only diagnostics](docs/diagnostics.md) |
+| Tune prompts, HUD detection, audio and thresholds | [Scoring and timelines](docs/architecture.md) |
+| Use OBS, local assistants or cinematic generation | [Gaming Studio](studio/README.md) in the source checkout |
+
+Studio and Game Clip Master use separate Python environments. The optional PowerShell bridge exchanges media and JSON between them. No game hook, memory access, Lenovo service or cloud account is needed.
 
 ### What Lenovo has disclosed
 
@@ -75,7 +85,7 @@ Expect 1080 × 1920 at 30 FPS. For Studio integration, pass a finished recording
 & $gcm run-live --backend dxcam --monitor 0 --fps 30 --width 1920 --sample-fps 4 --duration 20 --mark-at 10 --pre 5 --post 3
 ```
 
-The command captures a whole monitor. Close private windows first. Recording audio requires an explicit input device. The default detector measures motion. Provision cached semantic weights before selecting `--vision openclip`. On a normal stop the recorder trims the saved windows and returns an EDL path. When no event fires, the JSON reports zero events and a null EDL. A session never invents a highlight.
+Add `--hotkey` for Ctrl+Alt+F8. The command captures a whole monitor. Close private windows first. Recording audio requires an explicit input device. The default detector measures motion. Provision cached semantic weights before selecting `--vision openclip`. On a normal stop the recorder trims the saved windows and returns an EDL path. When no event fires, the JSON reports zero events and a null EDL. A session never invents a highlight.
 
 ### Data flow
 
@@ -108,4 +118,4 @@ Local session data defaults to `%LOCALAPPDATA%\GameClipMaster`. It contains `cli
 .\tests\windows-smoke.ps1
 ```
 
-The CPU tests generate media at runtime, use mock embeddings and exercise a tiny local OpenVINO graph when that extra is installed. The Windows job checks the real PowerShell collectors with a synthetic folder. No test needs a display, an installed Lenovo product, a video card, account login or model download.
+The CPU tests generate media at runtime, use mock embeddings and exercise a tiny local OpenVINO graph when that extra is installed. Windows and Ubuntu CI also exercise Tk through scan, preview, trim, export and reopen. Windows runs the PowerShell collectors against a synthetic folder and tests the offline kit in a separate environment. The Tk test skips on Linux without a display. Tests require no Lenovo installation, graphics card, account login or model download. See [synthetic model tests](docs/windows.md#optional-real-model-smoke-test) for a separate CPU integration check.

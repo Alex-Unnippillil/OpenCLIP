@@ -6,7 +6,7 @@ import re
 
 from packaging.specifiers import SpecifierSet
 
-from .buffer.encoder import encoders
+from .buffer.encoder import NVENC, encoders, negotiate
 from .drivers import driver_support, intel_npu_driver
 from .media import run
 
@@ -70,20 +70,36 @@ def cuda():
     return check_target(torch)
 
 
+def version_pair(line):
+    match = re.search(r"version n?(\d+)\.(\d+)", line)
+    return tuple(map(int, match.groups())) if match else (0, 0)
+
+
 def ffmpeg():
     line = run(["ffmpeg", "-version"], 10).splitlines()[0]
-    match = re.search(r"version n?(\d+)\.(\d+)", line)
-    number = tuple(map(int, match.groups())) if match else (0, 0)
+    probe = run(["ffprobe", "-version"], 10).splitlines()[0]
+    number = min(version_pair(line), version_pair(probe))
     return {
         "version": line,
         "target": number >= (9, 1),
         "supported": number >= (8, 1),
-        "ffprobe": run(["ffprobe", "-version"], 10).splitlines()[0],
+        "ffprobe": probe,
         "encoders": encoders(),
     }
 
 
-def report():
+def encoder_trials():
+    result = {}
+    for name in (*NVENC, "libx264"):
+        try:
+            selected, _ = negotiate(name, 1920, 1080, 30)
+            result[name] = {"passed": selected == name, "selected": selected}
+        except (OSError, RuntimeError) as exc:
+            result[name] = {"passed": False, "error": str(exc)}
+    return result
+
+
+def report(probe_encoders=False):
     from .vision.openvino import available_devices
 
     result = {
@@ -97,6 +113,8 @@ def report():
         "intel_npu_driver": intel_npu_driver(),
     }
     checks = {"cuda": cuda, "providers": providers, "ffmpeg": ffmpeg}
+    if probe_encoders:
+        checks["encoder_trials_1080p30"] = encoder_trials
     if result["openvino"]:
         checks["openvino_devices"] = available_devices
     else:

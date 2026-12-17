@@ -136,6 +136,7 @@ class Desktop:
         self.field(bar, "pre", "Before (s)", 8)
         self.field(bar, "post", "After (s)", 4)
         self.field(bar, "audio", "Audio score", "Off", 9, ("Off", "Energy", "CLAP"))
+        self.field(bar, "hud", "HUD bounds", width=17)
         bar = row(pane)
         bundle = self.field(bar, "bundle", "OpenVINO folder", width=38)
         button(bar, "Browse", lambda: self.choose(bundle, filedialog.askdirectory))
@@ -231,7 +232,7 @@ class Desktop:
 
     def system_panel(self):
         bar = row(self.system)
-        self.action(bar, "Run doctor", lambda: self.info("doctor"))
+        self.action(bar, "Run doctor", lambda: self.info("doctor", "--probe-encoders"))
         self.action(bar, "Verify models", lambda: self.info("models", "--verify"))
         self.action(
             bar,
@@ -282,7 +283,9 @@ class Desktop:
 
     def start(self, live):
         try:
-            cmd = parser().parse_args(["run-live"] if live else ["scan-file", self.get("source")])
+            cmd = parser().parse_args(
+                ["run-live"] if live else ["scan-file", "--", self.get("source")]
+            )
             cmd.home = self.home
             cmd.vision, cmd.device = self.get("vision"), self.get("device")
             cmd.bundle = self.get("bundle") or None
@@ -291,6 +294,10 @@ class Desktop:
                 float, map(self.get, ("pre", "post", "threshold"))
             )
             cmd.clap = self.get("audio") == "CLAP"
+            if self.get("hud"):
+                cmd.hud_region = [float(v) for v in self.get("hud").split(",")]
+                if len(cmd.hud_region) != 4:
+                    raise ValueError("Enter HUD bounds as left,top,right,bottom from 0 to 1")
             if live:
                 cmd.backend, cmd.encoder = self.get("backend"), self.get("encoder")
                 cmd.monitor, cmd.width, cmd.fps = map(
@@ -387,7 +394,10 @@ class Desktop:
     def restore(self):
         if self.task is not None or not self.sessions.selection():
             return
-        edl = self.rows[int(self.sessions.selection()[0])]["edl"]
+        row_data = self.rows[int(self.sessions.selection()[0])]
+        edl = row_data["edl"]
+        with Store(self.home) as store:
+            self.show_info(store.details(row_data["session"]))
         if edl:
             self.open_plan(edl)
         else:

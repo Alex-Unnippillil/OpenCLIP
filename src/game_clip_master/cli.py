@@ -30,9 +30,15 @@ def parser():
     root = argparse.ArgumentParser(prog="gcm", description=__doc__)
     commands = root.add_subparsers(dest="command", required=True)
     health = commands.add_parser("doctor", help="Report capabilities as JSON")
+    health.add_argument(
+        "--probe-encoders", action="store_true", help="Try each encoder on synthetic 1080p30 frames"
+    )
     desktop = commands.add_parser("desktop", help="Open the local replay and editing window")
     history = commands.add_parser("history", help="List recent local sessions and exports")
     history.add_argument("--limit", type=int, default=50)
+    history.add_argument(
+        "--session", help="Show trigger labels, scores, clip windows and exports for one session"
+    )
     models = commands.add_parser("models", help="List locally prepared models")
     models.add_argument("--verify", action="store_true", help="Recompute checkpoint SHA-256")
     health.add_argument(
@@ -115,11 +121,13 @@ def parser():
 
 def execute(args, controls=None):
     if args.command == "doctor":
-        return doctor.report() | {"models": inventory(args.home)}
+        return doctor.report(args.probe_encoders) | {"models": inventory(args.home)}
     if args.command == "models":
         return inventory(args.home, args.verify)
     if args.command == "history":
         with Store(args.home) as store:
+            if args.session:
+                return store.details(args.session)
             return store.history(args.limit)
     doctor.require_single_runtime()
     if args.command == "prepare-model":
@@ -163,6 +171,8 @@ def execute(args, controls=None):
                 raise ValueError("CLAP requires a recording with audio")
             result = session.scan(source, analyzer)
         else:
+            if controls and controls.stop.is_set():
+                raise InterruptedError("Capture cancelled before opening the display")
             backend = DXCam if args.backend == "dxcam" else WindowsCapture
             result = session.live(
                 backend(args.fps, args.monitor),
@@ -203,6 +213,7 @@ def main(argv=None):
         OSError,
         ImportError,
         LookupError,
+        TypeError,
         sqlite3.Error,
         subprocess.SubprocessError,
     ) as exc:

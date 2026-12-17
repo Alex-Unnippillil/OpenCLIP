@@ -2,6 +2,7 @@
 
 import json
 import os
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -10,7 +11,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from game_clip_master import cli
+from game_clip_master import cli, doctor
 from game_clip_master.capture import Frame
 from game_clip_master.capture.audio import AudioTrack
 from game_clip_master.capture.file import VideoFile
@@ -171,6 +172,102 @@ def test_model_inventory_checks_before_inference(tmp_path):
     assert inventory(tmp_path, True)["openclip"]["status"] == "unavailable"
     with pytest.raises(ValueError, match="changed"):
         resolve(tmp_path, "openclip")
+
+
+def test_automatic_trigger_to_export_and_session_detail(tmp_path, capsys):
+    source = tmp_path / "event.mp4"
+    # Four quiet samples followed by repeated full-frame changes.
+    rgb = np.zeros((12, 48, 64, 3), np.uint8)
+    rgb[4::2] = 255
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgb24",
+            "-video_size",
+            "64x48",
+            "-framerate",
+            "4",
+            "-i",
+            "pipe:0",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            str(source),
+        ],
+        input=rgb.tobytes(),
+        check=True,
+    )
+    opts = ["--home", str(tmp_path)]
+    assert (
+        cli.main(
+            [
+                "scan-file",
+                str(source),
+                "--pre",
+                ".5",
+                "--post",
+                ".5",
+                "--hud-region",
+                "0",
+                "0",
+                "1",
+                "1",
+                *opts,
+            ]
+        )
+        == 0
+    )
+    result = json.loads(capsys.readouterr().out)
+    assert result["events"] == 1
+    out = tmp_path / "highlights.mp4"
+    assert cli.main(["render-edl", result["edl"], str(out), "--short-side", "72", *opts]) == 0
+    capsys.readouterr()
+    assert cli.main(["history", "--session", result["session"], *opts]) == 0
+    details = json.loads(capsys.readouterr().out)
+    event = details["events"][0]
+    assert event["label"] == "motion" and event["score"] == pytest.approx(1)
+    assert (event["time"], event["start"], event["end"]) == (1.5, 1, 2)
+    assert details["exports"][0]["path"] == str(out)
+    assert probe(out).duration == pytest.approx(1, abs=0.05)
+
+
+def test_ffprobe_minimum_and_encoder_fallback(monkeypatch):
+    monkeypatch.setattr(
+        doctor,
+        "run",
+        lambda args, t: "ffmpeg version 9.1" if args[0] == "ffmpeg" else "ffprobe version 7.1",
+    )
+    monkeypatch.setattr(doctor, "encoders", lambda: ["h264_nvenc", "libx264"])
+    monkeypatch.setattr(doctor, "negotiate", lambda *args: ("libx264", ()))
+    assert not doctor.ffmpeg()["supported"]
+    results = doctor.encoder_trials()
+    assert not results["h264_nvenc"]["passed"] and results["libx264"]["passed"]
+
+
+def test_cancellation_closes_media_and_records_status(sample, tmp_path):
+    controls = Controls()
+    controls.stop.set()
+    with pytest.raises(InterruptedError), Store(tmp_path) as store:
+        Session(store, Scorer(), Settings(), controls).scan(VideoFile(sample()), Analyzer(Motion()))
+    with Store(tmp_path) as store:
+        assert store.history()[0]["status"] == "cancelled"
+        with pytest.raises(ValueError, match="Unknown session"):
+            store.details("absent")
+
+
+def test_damaged_openvino_bundle_rejected_before_compile(tmp_path):
+    from game_clip_master.vision.openvino import OpenVINO
+
+    (tmp_path / "vision.xml").write_text("edited")
+    (tmp_path / "text.json").write_text(json.dumps({"sha256": {"vision.xml": "wrong"}}))
+    with pytest.raises(ValueError, match="changed"):
+        OpenVINO(tmp_path)
 
 
 @pytest.mark.parametrize(
