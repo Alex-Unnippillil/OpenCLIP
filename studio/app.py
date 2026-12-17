@@ -14,6 +14,7 @@ import obs_control
 import live
 import profiles
 import cinematic
+import vision_companion
 
 class App(tk.Tk):
     def __init__(self):
@@ -386,12 +387,21 @@ class App(tk.Tk):
         self.ollama=self.field(p,"Ollama model name","")
         self.question=self.field(p,"Question","")
         self.answer=self.text(p)
-        self.buttons(p,[("Ask local assistant",self.ask)])
+        self.buttons(p,[("Ask local assistant",self.ask),("Ask about selected clip frame",self.ask_vision)])
 
     def ask(self):
         self.processing_allowed()
         m,q=self.ollama.get(),self.question.get()
         self.work(lambda:core.ask_companion(m,q),lambda x:self.write(self.answer,x))
+
+    def ask_vision(self):
+        self.processing_allowed()
+        m,q=self.ollama.get(),self.question.get()
+        source=self.get_source()
+        timestamp=float(self.start.get())
+        if not messagebox.askyesno("Local vision","Send a single frame from the selected clip to your local Ollama vision model?"):
+            return
+        self.work(lambda:vision_companion.ask(m,q,source,timestamp),lambda x:self.write(self.answer,x))
 
     def obs_page(self):
         p=self.page("OBS capture","Control a locally configured OBS Studio WebSocket v5 server. Configure scenes, audio and replay duration inside OBS first.")
@@ -465,7 +475,20 @@ class App(tk.Tk):
         self.film_count=self.field(p,"Maximum shots","3")
         self.film_status=tk.StringVar(value="Select a video and optionally analyze highlights in Clip master.")
         ttk.Label(p,textvariable=self.film_status,wraplength=850).pack(fill="x",pady=8)
-        self.buttons(p,[("Generate film",self.start_film),("Resume job.json",self.resume_film)])
+        self.buttons(p,[("Generate film",self.start_film),("Process live replay queue",self.batch_films),("Resume job.json",self.resume_film)])
+
+    def batch_films(self):
+        self.processing_allowed()
+        inp,out,style=self.film_input.get(),self.film_output.get(),self.film_style.get()
+        models=(self.film_unet.get(),self.film_encoder.get(),self.film_vae.get())
+        if not messagebox.askyesno("Process replay queue","Process up to ten pending live replays into local anime films? Stop OBS capture and gameplay first."):
+            return
+        def process():
+            return cinematic.batch_replays(inp,out,style,models,lambda msg:self.events.put(("progress",None,msg)))
+        def done(paths):
+            self.refresh_library()
+            self.film_status.set(f"Completed {len(paths)} pending replay films. See export folder.")
+        self.work(process,done)
 
     def start_film(self):
         self.processing_allowed()
@@ -474,11 +497,15 @@ class App(tk.Tk):
         # Prefer explicit saved live metadata when available.
         sidecar=source.with_suffix(".json")
         clips=list(self.highlights)
+        cp,arch=self.checkpoint.get(),self.arch.get()
+        event=None
         if sidecar.is_file():
             try:
                 meta=json.loads(sidecar.read_text(encoding="utf-8"))
                 if meta.get("game") in profiles.PROFILES:
                     game=meta["game"]
+                    if meta.get("detection")=="zero-shot CLIP candidate":
+                        event=meta.get("candidate_event")
             except (ValueError,OSError):
                 pass
         inp,out,style=self.film_input.get(),self.film_output.get(),self.film_style.get()
@@ -487,7 +514,9 @@ class App(tk.Tk):
         if not messagebox.askyesno("Generate anime film","Run local video diffusion after closing or pausing gameplay and stopping OBS capture?"):
             return
         def process():
-            hs=clips or core.analyze(source,count,1,progress=lambda msg:self.events.put(("progress",None,msg)),game=game)
+            hs=clips or core.analyze(source,count,1,cp,arch,progress=lambda msg:self.events.put(("progress",None,msg)),game=game)
+            if event:
+                hs=[core.Highlight(h.start,h.end,h.score,event) for h in hs]
             manifest=cinematic.new_job(source,game,hs,inp,out,style,*models,max_shots=count)
             self.events.put(("progress",None,"Manifest: "+str(manifest)))
             return cinematic.execute(manifest,lambda msg:self.events.put(("progress",None,msg)))

@@ -32,6 +32,7 @@ class AdvancedTests(unittest.TestCase):
         self.assertEqual(g["9"]["inputs"]["control_video"],["6",0])
         self.assertEqual(g["9"]["inputs"]["length"],49)
         self.assertEqual(g["15"]["class_type"],"SaveVideo")
+        self.assertEqual(g["15"]["inputs"]["format.codec"],"h264")
         with self.assertRaises(ValueError):
             cinematic.graph("x","p",1,"u","e","v",frames=50)
     def test_output_containment(self):

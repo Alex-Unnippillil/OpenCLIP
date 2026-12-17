@@ -5,6 +5,7 @@ reconciliation, never blind retry. No remote endpoints or model downloads.
 """
 from pathlib import Path
 import json
+import hashlib
 import math
 import shutil
 import time
@@ -38,8 +39,8 @@ def graph(video,prompt,seed,unet,encoder,vae,width=832,height=480,frames=49,step
                seed=seed,steps=steps,cfg=6.0,sampler_name="uni_pc",scheduler="simple",denoise=1.0),
         "12":n("TrimVideoLatent",samples=["11",0],trim_amount=["9",3]),
         "13":n("VAEDecode",samples=["12",0],vae=["3",0]),
-        "14":n("CreateVideo",images=["13",0],fps=16.0),
-        "15":n("SaveVideo",video=["14",0],filename_prefix="OpenCLIP/anime",format="mp4",codec="h264"),
+        "14":n("CreateVideo",images=["13",0],fps=16.0,codec="none",bit_depth="auto",chroma_subsampling="auto",color_space="sRGB"),
+        "15":n("SaveVideo",video=["14",0],filename_prefix="OpenCLIP/anime",format="mp4",**{"format.codec":"h264"}),
     }
 
 def plan(total,highlights,max_shots=3,seconds=3.0):
@@ -91,15 +92,27 @@ def prepare(source,shot,target,frames):
         "-an","-c:v","libx264","-pix_fmt","yuv420p",str(padded)],180)
     padded.replace(target)
 
-def assemble(paths,folder):
-    # Normalize each generated shot; preserve only generated audio if present
-    # in future versions. This version is intentionally silent, never fakes audio sync.
+def assemble(paths,folder,source=None,shots=None):
+    # Every shot has normalized video and stereo AAC. Source audio is
+    # trimmed to the corresponding recorded interval and padded with silence.
     lines=[]
+    has_audio=False
+    if source:
+        has_audio=bool(core.run([core.tool("ffprobe"),"-v","error","-select_streams","a:0",
+            "-show_entries","stream=index","-of","csv=p=0",str(source)],30).strip())
     for i,p in enumerate(paths):
         name=f"final-shot-{i:03}.mp4"
-        core.run([core.tool("ffmpeg"),"-hide_banner","-loglevel","error","-nostdin","-y","-i",str(p),
-            "-an","-vf","fps=24,scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1",
-            "-c:v","libx264","-pix_fmt","yuv420p","-crf","20",str(folder/name)],600)
+        length=core.duration(p)
+        cmd=[core.tool("ffmpeg"),"-hide_banner","-loglevel","error","-nostdin","-y","-i",str(p)]
+        if has_audio and shots:
+            shot=shots[i]
+            cmd += ["-ss",str(shot["start"]),"-t",str(shot["end"]-shot["start"]),"-i",str(source),
+                    "-map","0:v:0","-map","1:a:0","-af","apad"]
+        else:
+            cmd += ["-f","lavfi","-i","anullsrc=r=48000:cl=stereo","-map","0:v:0","-map","1:a:0"]
+        cmd += ["-t",str(length),"-vf","fps=24,scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1",
+                "-c:v","libx264","-pix_fmt","yuv420p","-crf","20","-c:a","aac","-ar","48000","-ac","2",str(folder/name)]
+        core.run(cmd,600)
         lines.append("file '"+name+"'")
     concat=folder/"concat.txt"
     concat.write_text("\n".join(lines),encoding="utf-8")
@@ -108,15 +121,17 @@ def assemble(paths,folder):
               "-i",str(concat),"-c","copy","-movflags","+faststart",str(out)],600)
     return out
 
-def new_job(source,game,highlights,input_dir,output_dir,style,unet,encoder,vae,max_shots=3):
+def new_job(source,game,highlights,input_dir,output_dir,style,unet,encoder,vae,max_shots=3,job_key=None):
     source=core.media_path(source)
     profiles.profile(game)
     inp,out=Path(input_dir).resolve(),Path(output_dir).resolve()
     if not input_dir or not output_dir or not inp.is_dir() or not out.is_dir() or inp==out:
         raise ValueError("Choose distinct existing ComfyUI input and output folders.")
     core.init()
-    folder=core.ROOT/"cinematics"/uuid.uuid4().hex
-    folder.mkdir(parents=True)
+    folder=core.ROOT/"cinematics"/(hashlib.sha256(job_key.encode()).hexdigest() if job_key else uuid.uuid4().hex)
+    if (folder/"job.json").is_file():
+        return folder/"job.json"
+    folder.mkdir(parents=True,exist_ok=True)
     # Snapshot input: subsequent resume cannot silently use edited source.
     snapshot=folder/("source"+source.suffix.lower())
     shutil.copy2(source,snapshot)
@@ -193,9 +208,55 @@ def execute(manifest,progress=lambda s:None,timeout=7200):
                 time.sleep(3)
             else:
                 raise TimeoutError("Generation still unconfirmed. Resume this manifest to poll the existing prompt ID.")
-        final=assemble(paths,folder)
+        final=assemble(paths,folder,source,data["shots"])
         data.update(state="complete",final=str(final))
         atomic(manifest,data)
         return final
     finally:
         lock.unlink(missing_ok=True)
+
+
+def replay_jobs():
+    """Discover only Studio's live replay sidecars, not arbitrary user videos."""
+    core.init()
+    jobs=[]
+    for path in core.MEDIA.iterdir():
+        if not path.is_file() or path.suffix.lower() not in core.EXT:
+            continue
+        try:
+            meta=json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
+            if meta.get("detection")!="zero-shot CLIP candidate" or meta.get("game") not in profiles.PROFILES:
+                continue
+            if not isinstance(meta.get("candidate_event"),str):
+                continue
+            jobs.append((path,meta))
+        except (OSError,ValueError,AttributeError):
+            continue
+    return sorted(jobs,key=lambda pair:pair[0].stat().st_mtime)
+
+def batch_replays(input_dir,output_dir,style,models,progress=lambda s:None,limit=10):
+    if not 1<=limit<=50:
+        raise ValueError("Batch limit must be 1–50.")
+    finals=[]
+    for source,meta in replay_jobs():
+        key="replay:"+str(source.resolve())
+        folder=core.ROOT/"cinematics"/hashlib.sha256(key.encode()).hexdigest()
+        manifest=folder/"job.json"
+        if manifest.is_file() and json.loads(manifest.read_text(encoding="utf-8")).get("state")=="complete":
+            continue
+        if len(finals)>=limit:
+            break
+        total=core.duration(source)
+        # Detection preceded replay save by the configured post-roll, plus
+        # variable capture/encoder latency; approximate event location only.
+        after=max(0,float(meta.get("postroll_seconds",3)))
+        center=max(0,total-after)
+        start=max(0,center-2)
+        end=min(total,center+1)
+        if end<=start:
+            start,end=0,min(total,3)
+        h=core.Highlight(start,end,float(meta.get("score",0)),meta["candidate_event"])
+        progress("Replay: "+source.name+" | "+meta["game"])
+        manifest=new_job(source,meta["game"],[h],input_dir,output_dir,style,*models,max_shots=1,job_key=key)
+        finals.append(execute(manifest,progress))
+    return finals
