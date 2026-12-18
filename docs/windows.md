@@ -10,6 +10,14 @@ Setup installs under `%LOCALAPPDATA%\Programs\GameClipMaster\<build>`, adds per-
 
 A later kit gets a separate installation folder. Optional model packages installed into an older virtual environment may need reinstalling. To uninstall, close the desktop, remove its two Start menu shortcuts and the corresponding program folder. Keep the separate `%LOCALAPPDATA%\GameClipMaster` data folder and any custom recording folders.
 
+## Desktop updates
+
+With **Setup.exe** installs, open **Settings → Desktop updates**. **Check and update** checks once. **Update automatically at launch** checks when enabled and in the background on subsequent launches. The default is off. Open the app again from Start to activate an update. Choose **Game Clip Master - Restore original** in Start to return to the bundled code and turn off automatic updates. Standalone folders and source checkouts keep their existing manual install process.
+
+Enabling updates trusts code on this repository's public main branch. The updater checks the exact repository and both successful push workflows, verifies that the commit descends from the selected build, downloads the pinned source ZIP and matches each allowed source file to its Git blob ID over HTTPS. This is repository verification, not publisher code signing. An isolated subprocess checks the desktop imports, Studio bridge and media tools before activation. A changed main commit, interrupted download or check failure leaves the selected build in place.
+
+No GitHub login or personal token is used. GitHub receives public commit IDs and ordinary connection metadata. The updater sends no recordings, project paths, prompts or models. Rate limits or an offline connection can delay the next check. If runtime dependencies change, install a new kit. The updater stages app code and Studio bridge modules only. It leaves Python, drivers, FFmpeg, model weights, setup tools and the original install intact.
+
 ## Install the offline kit
 
 For the model-free desktop or an already exported OpenVINO bundle, use the **Game-Clip-Master-Windows-x64-Python312** artifact from a successful Game Clip Master CI run on this repository. Download while connected. Extract it into a new writable local directory. Install x64 Python 3.12 with Tcl/Tk and FFmpeg separately. From PowerShell in the extracted folder run the following.

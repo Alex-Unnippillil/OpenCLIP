@@ -503,6 +503,12 @@ class Window(QMainWindow):
         dialog.exec()
 
     def settings_page(self, layout):
+        from ..updates import installation
+
+        if root := installation():
+            from .updates import UpdateCard
+
+            self.updates = UpdateCard(self, layout, root)
         card = panel(layout)
         text(card, "Detection", "headline")
         self.option(card, "Game event detector", "detector", DETECTORS.keys())
