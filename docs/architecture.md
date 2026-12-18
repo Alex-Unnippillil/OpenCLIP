@@ -1,6 +1,6 @@
 # Engine contracts
 
-The independent `game_clip_master` package has no import dependency on Studio. `tools/Scan-StudioRecording.ps1` calls the CLI as a subprocess and uses the JSON result. This keeps the two OpenCLIP versions in separate interpreters.
+The independent `game_clip_master` package has no import dependency on Studio. `tools/Scan-StudioRecording.ps1` calls the CLI as a subprocess and uses the JSON result. This keeps the two OpenCLIP versions in separate interpreters. The [AI director](editor.md#direct-a-film) starts a separate Python process in isolated mode. The helper loads a small set of Studio modules and receives JSON, a normalized control reel and optional local reference settings. Studio persists the job ID and per-shot state before polling ComfyUI. The GUI process retains the editor and model search state.
 
 The native Qt desktop, classic Tk tools and CLI share the same media, session and storage code. Qt keeps a separate thumbnail pool and passes worker progress to its UI through a queue. Settings are saved atomically. Only explicit confirmation arms the foreground watcher. See [game events](compatibility.md) for profiling, visual detection and the optional League score reader. A confirmed manual recording writes a continuous bounded-duration MKV and a full-length edit list. It bypasses replay detection.
 

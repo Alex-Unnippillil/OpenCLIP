@@ -2,6 +2,10 @@
 
 Independent, local-first Windows gaming and AI video workstation. Not affiliated with Lenovo or OpenCLIP maintainers. No proprietary Lenovo files, models or assets are redistributed.
 
+![Game Clip Master 0.4 editing the built-in Skyline flight sequence](docs/screens/editor.png)
+
+**Try it without recording.** Choose **Capture → Try demo**, press **Space** and jump to a marked event. Split with **S**, undo with **Ctrl+Z**, then choose **Export MP4**. [The editor guide](docs/editor.md) covers multi-source edits, draft recovery, ranked highlights, Legion metadata and local film generation.
+
 ## Start on Windows 11
 
 Install **Python 3.12 x64** with Tcl/Tk, the Python launcher, and **FFmpeg** with ffprobe on PATH. Choose a fresh local folder with write access.
@@ -12,9 +16,19 @@ Install **Python 3.12 x64** with Tcl/Tk, the Python launcher, and **FFmpeg** wit
 | [Source checkout](docs/windows.md) | `.\tools\Install-GCM.ps1` |
 | Source with CUDA and OpenVINO for [optional AI models](docs/windows.md#model-provisioning) | `.\tools\Install-GCM.ps1 -Cuda -OpenVINO` |
 
-The offline kit includes the engine, desktop, Windows capture, OpenVINO and diagnostic wheels. Python, FFmpeg, Studio, PyTorch and pretrained weights are separate. Installation from source uses the package index. Normal launches do no provisioning.
+The offline kit includes Qt playback, capture, OpenVINO, diagnostic wheels and the separate Studio modules used by the film worker. Python, FFmpeg, the full Studio application, PyTorch and pretrained weights are separate. On the first launch of an extracted kit, the launcher offers to install from its local wheels. The source installer uses the package index.
 
 Double-click **Game-Clip-Master.cmd** or run `.\.venv-gcm\Scripts\gcm.exe desktop`.
+
+### Choose an editing workflow
+
+| Goal | Where to start |
+| --- | --- |
+| Make a montage without downloads | **Import video → Find highlights → Motion + audio** |
+| Find moments by description | **Settings → Search models**, then **Editor → Find highlights** |
+| Use timestamps from a recording | **Import video** accepts [Legion-style JSON](docs/editor.md#bring-in-legion-events) |
+| Direct an anime sequence | **Editor → AI director** offers editable shots, optional local Ollama suggestions and [Wan VACE generation](docs/editor.md#local-generation-setup) |
+| Recover an edit | **Editor → Drafts** |
 
 ### Make your first clip
 
@@ -34,7 +48,7 @@ The native Qt desktop works without a model download. Its default detector reads
 | Tune prompts, HUD detection, audio and thresholds | [Scoring and timelines](docs/architecture.md) |
 | Use OBS, local assistants or cinematic generation | [Gaming Studio](studio/README.md) in the source checkout |
 
-Studio and Game Clip Master use separate Python environments. The optional PowerShell bridge exchanges media and JSON between them. No game hook, memory access, Lenovo service or cloud account is needed.
+The full Studio application and Game Clip Master use separate Python environments. An isolated helper runs the Studio film modules for the editor. The optional PowerShell bridge also exchanges media and JSON between the two applications. No game hook, memory access, Lenovo service or cloud account is needed.
 
 ### What Lenovo has disclosed
 

@@ -382,6 +382,14 @@ class Director(QDialog):
                 "Short cuts applied. Save a copy to keep prompts, or undo to restore the original cuts."
             )
             return
+        if "shots" in data:
+            # Retain reviewed directions even if service validation or generation fails.
+            tl = self.editor.timeline
+            tl.record(self.editor.list.currentRow())
+            for i, shot in enumerate(data["shots"]):
+                tl.clips[i] = tl.clips[i] | {"direction": shot["direction"]}
+            self.editor.controls()
+            self.editor.flush_draft()
         app = self.app
         home = self.editor.folder
 

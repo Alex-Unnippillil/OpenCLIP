@@ -27,5 +27,10 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Invalid dependencies.' }
     & $py -c 'import tkinter, game_clip_master.desktop, game_clip_master.ui.main, onnx, winrt.windows.media.ocr'
     if ($LASTEXITCODE -ne 0) { throw 'Desktop or inspector import failed.' }
+    & $py -c 'from game_clip_master.cinema import bridge_path; print(bridge_path())'
+    if ($LASTEXITCODE -ne 0) { throw 'The Studio helper is missing from this kit.' }
+    foreach ($file in @('core.py','cinematic.py','director.py','profiles.py','vision_companion.py')) {
+        if (!(Test-Path -LiteralPath (Join-Path 'studio' $file))) { throw "Missing Studio module $file" }
+    }
     Write-Host 'Ready. Ensure FFmpeg and ffprobe are on PATH, then launch Game-Clip-Master.cmd.'
 } finally { Pop-Location }

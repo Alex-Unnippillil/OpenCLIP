@@ -11,9 +11,9 @@ For the model-free desktop or an already exported OpenVINO bundle, use the **Gam
 .\Game-Clip-Master.cmd
 ```
 
-Choose **Import video** to try the editor immediately. Use the [game setup guide](compatibility.md) to test automatic highlights. The kit includes the native Qt desktop and Windows OCR bindings. An installed Windows OCR language is required for text detection.
+Choose **Capture → Try demo** or **Import video** to try the editor immediately. The [editor guide](editor.md) covers shortcuts, recovery, AI search and generation. Use the [game setup guide](compatibility.md) to test automatic highlights. The kit includes the native Qt desktop and Windows OCR bindings. An installed Windows OCR language is required for text detection.
 
-The installer checks each wheel against the included SHA-256 manifest and installs with `--no-index`. The manifest detects damage. Verify the artifact source before use. If PowerShell blocks downloaded scripts, follow the machine's script policy. A Git checkout is another installation route. The kit contains no gameplay, models or GPU drivers. For optional PyTorch features, use the source installer in a separate folder.
+The installer checks each wheel against the included SHA-256 manifest and installs with `--no-index`. The manifest detects damage. Verify the artifact source before use. If PowerShell blocks downloaded scripts, follow the machine's script policy. A Git checkout is another installation route. The kit contains no gameplay, models or GPU drivers. For optional PyTorch search, run the [online setup](editor.md#set-up-text-search-on-windows) with the desktop closed. The kit includes the Studio film worker modules. The full Studio application remains a separate installation.
 
 To build your own kit on Windows x64 with Python 3.12 on PATH, run `.\tools\Build-OfflineKit.ps1 -Destination C:\Temp\GCM-offline` from a source checkout with package index access. The destination must be new.
 

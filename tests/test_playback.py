@@ -130,3 +130,37 @@ def test_desktop_seek_trim_split_undo_and_persist(tmp_path, sample, monkeypatch)
     finally:
         window.close()
         app.processEvents()
+
+
+def test_desktop_autosave_on_switch_and_close(sample, tmp_path, monkeypatch):
+    monkeypatch.setenv("QT_QPA_PLATFORM", os.getenv("QT_QPA_PLATFORM", "offscreen"))
+    pytest.importorskip("PySide6.QtMultimedia")
+    from PySide6.QtWidgets import QApplication
+
+    from game_clip_master.ui.main import Window
+
+    app = QApplication.instance() or QApplication([])
+    window = Window(tmp_path)
+    editor = window.library
+    path = prepare(sample, tmp_path)
+    original = path.read_bytes()
+    try:
+        window.show()
+        assert editor.load(path)
+        first = editor.draft
+        assert not first.exists()
+        editor.transport.scrub.setValue(750)
+        editor.split()
+        editor.style.setCurrentText("Exciting")
+        assert editor.load(path)
+        assert len(load(first)["clips"]) == 2 and load(first)["style"] == "Exciting"
+        assert editor.load(first)
+        second = editor.draft
+        editor.change(0)
+        assert first != second
+    finally:
+        window.close()
+        app.processEvents()
+    assert len(load(first)["clips"]) == 2
+    assert len(load(second)["clips"]) == 1
+    assert path.read_bytes() == original

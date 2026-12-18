@@ -134,6 +134,22 @@ class Window(QMainWindow):
         glyph(footer, "dot", size=16)
         self.status = text(footer, self.pref.warning or "Ready to capture", "sub", True)
         footer.setStretchFactor(self.status, 1)
+        self.play_export = button(
+            footer,
+            "Play export",
+            lambda: self.library.open_media({"path": self.library.last_export}),
+            "compact",
+            "play",
+        )
+        self.locate_export = button(
+            footer,
+            "Show folder",
+            lambda: self.library.open_folder(Path(self.library.last_export).parent),
+            "compact",
+            "folder",
+        )
+        self.play_export.hide()
+        self.locate_export.hide()
         self.finish_button = button(footer, "Stop", self.stop, "record")
         self.finish_button.hide()
         self.views = {}
@@ -168,6 +184,8 @@ class Window(QMainWindow):
             self.library.transport.pause()
         else:
             self.library.reload_thumbs.start()
+        self.play_export.hide()
+        self.locate_export.hide()
         self.heading.setText(name)
         if name == "Editor":
             self.library.fit_editor(self.stack.width() - 28)
@@ -295,6 +313,11 @@ class Window(QMainWindow):
             return
         if hasattr(self.library, "sequence"):
             self.library.fit_editor(self.stack.width() - 28)
+            columns = 3 if self.stack.width() >= 1000 else 2
+            if self.library.grid_columns != columns:
+                self.library.grid_columns = columns
+                if self.stack.currentWidget() is self.views["Clip library"]:
+                    self.library.draw()
         # Actual minimums depend on platform fonts and Windows text scaling.
         # Stack panels when the available space cannot fit both in one row.
         group = self.capture_columns
@@ -792,6 +815,8 @@ class Window(QMainWindow):
             self.status.setText("Finish the current task first.")
             return
         self.library.transport.pause()
+        self.play_export.hide()
+        self.locate_export.hide()
         self.busy = name
         self.controls = Controls(lambda t, s, n: self.messages.put(("progress", (t, s, n))))
         self.status.setText(f"{name} starting…")

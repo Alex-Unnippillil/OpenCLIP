@@ -1,6 +1,7 @@
 """Non-destructive media library with asynchronous thumbnail generation."""
 
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
 
@@ -45,6 +46,11 @@ class Library:
         self.timer = QTimer(window)
         self.timer.timeout.connect(self.pictures)
         self.timeline = None
+        self.draft = None
+        self.autosave = QTimer(window, singleShot=True, interval=400)
+        self.autosave.timeout.connect(self.flush_draft)
+        self.durations = {}
+        self.grid_columns = 3
         self.items = []
         self.page = 0
 
@@ -89,10 +95,10 @@ class Library:
         self.draw()
 
     def draw(self):
-        for future in self.pending:
-            future.cancel()
-        self.pending.clear()
-        self.timer.stop()
+        for future, target in list(self.pending.items()):
+            if target is not self.poster and not isinstance(target, (tuple, Path)):
+                future.cancel()
+                del self.pending[future]
         clear(self.grid)
         archived = self.archive_filter.currentData()
         query = self.search.text().strip().casefold()
@@ -130,21 +136,24 @@ class Library:
             )
             return
         for col in range(3):
-            self.grid.setColumnStretch(col, 1)
+            self.grid.setColumnStretch(col, int(col < self.grid_columns))
         for n, item in enumerate(self.filtered[first : first + 9]):
             slot = box()
-            self.grid.addLayout(slot, n // 3, n % 3)
+            self.grid.addLayout(slot, n // self.grid_columns, n % self.grid_columns)
             card = panel(slot, 12, 8)
             poster = text(card, "Loading preview…", "poster")
             poster.setFixedHeight(119)
+            poster.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
             poster.setMinimumWidth(100)
             poster.setAlignment(Qt.AlignmentFlag.AlignCenter)
             clip = dict(source=item["path"], start=item["offset"])
             self.pending[self.workers.submit(preview, clip)] = poster
             name = Path(item["source"]).name
             title = text(card, f"{item['label']}   ·   {item['duration']:.1f} s", "strong")
-            title.setToolTip(item["path"])
-            text(card, (name[:26] + "…" if len(name) > 27 else name), "sub")
+            title.setToolTip(item["label"] + "  ·  " + item["path"])
+            title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            subtitle = text(card, (name[:26] + "…" if len(name) > 27 else name), "sub")
+            subtitle.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
             text(card, item["started"] + " UTC", "small")
             bar = row(card, 4)
             button(bar, "Edit", lambda it=item: self.load(it["edl"], it), "primary")
@@ -159,6 +168,9 @@ class Library:
             if future.done():
                 del self.pending[future]
                 try:
+                    if isinstance(widget, Path):
+                        self.durations[str(widget)] = future.result().duration
+                        continue
                     pix = QPixmap()
                     if not pix.loadFromData(future.result()):
                         raise ValueError
@@ -177,7 +189,7 @@ class Library:
                             pix.scaledToHeight(116, Qt.TransformationMode.SmoothTransformation)
                         )
                 except Exception:
-                    if not isinstance(widget, tuple):
+                    if not isinstance(widget, (tuple, Path)):
                         widget.setText("Preview unavailable")
         if not self.pending:
             self.timer.stop()
@@ -251,6 +263,8 @@ class Library:
         self.toolbar = row(layout, 7)
         bar = row(self.toolbar, 7)
         button(bar, "Open edit", self.pick, "compact", "folder")
+        self.drafts_button = button(bar, "Drafts", self.drafts, "compact")
+        self.drafts_button.setToolTip("Reopen an automatically saved edit")
         self.save_button = button(bar, "Save a copy", self.save_plan, "compact")
         self.undo_button = button(bar, "", self.undo, "compact", "undo")
         self.redo_button = button(bar, "", lambda: self.undo(True), "compact", "redo")
@@ -339,6 +353,8 @@ class Library:
         self.hint = text(
             options, "Choose a local recording or open a saved edit list.", "small", True
         )
+        for control in (self.style, self.ratio, self.fps, self.side):
+            control.currentIndexChanged.connect(self.schedule_draft)
         self.controls()
         for key, action in [
             ("Space", self.transport.toggle),
@@ -445,11 +461,64 @@ class Library:
         self.style.setCurrentText(name)
         self.style.blockSignals(False)
         self.refresh_still()
+        self.schedule_draft()
 
     def refresh_still(self):
         if self.current():
             self.transport.pause(False)
             self.request_frame()
+
+    def schedule_draft(self):
+        if self.timeline and self.draft:
+            self.autosave.start()
+
+    def flush_draft(self):
+        self.autosave.stop()
+        if not self.draft:
+            return
+        temp = self.draft.with_name(uuid4().hex + ".tmp")
+        try:
+            self.draft.parent.mkdir(parents=True, exist_ok=True)
+            self.write(temp)
+            temp.replace(self.draft)
+            self.drafts_button.setToolTip("Last autosave " + datetime.now().strftime("%H:%M:%S"))
+        except (OSError, ValueError) as exc:
+            self.app.status.setText("Autosave failed. Use Save a copy. " + str(exc)[:85])
+
+    def drafts(self):
+        from PySide6.QtWidgets import QMenu
+
+        self.transport.pause()
+        if self.autosave.isActive():
+            self.flush_draft()
+        root = Path(self.folder) / "drafts"
+        try:
+            files = sorted(root.glob("*.edl.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+            if not files:
+                self.app.status.setText(
+                    "Edits are saved here after you change a cut or export setting."
+                )
+                return
+            menu = QMenu(self.app)
+            menu.setStyleSheet(
+                "QMenu{background:#1c2435;padding:5px;}QMenu::item{padding:7px;}QMenu::item:selected{background:#27504c;}"
+            )
+            for path in files[:10]:
+                date = datetime.fromtimestamp(path.stat().st_mtime).strftime("%b %d  %H:%M")
+                try:
+                    clips = Timeline(path).clips
+                except (ValueError, OSError):
+                    continue
+                title = Path(clips[0]["source"]).name[:36].replace("&", "&&")
+                menu.addAction(
+                    f"{date}    ·    {title}    ({len(clips)})", lambda p=path: self.load(p)
+                )
+            menu.addSeparator()
+            menu.addAction("Open drafts folder", lambda: self.open_folder(root))
+            menu.exec(self.drafts_button.mapToGlobal(self.drafts_button.rect().bottomLeft()))
+            menu.deleteLater()
+        except OSError as exc:
+            self.app.status.setText(str(exc))
 
     def pick(self):
         self.transport.pause()
@@ -478,6 +547,9 @@ class Library:
             plan = Timeline(path)
             if item:
                 plan.clips[:] = [self.match(plan, item)]
+            if self.autosave.isActive():
+                self.flush_draft()
+            self.draft = None
             self.transport.close()
             self.timeline = plan
             self.ratio.blockSignals(True)
@@ -493,6 +565,7 @@ class Library:
             self.fps.setCurrentIndex(self.fps.findData(fps))
             self.app.show_page("Editor")
             self.rebuild(0)
+            self.draft = Path(self.folder) / "drafts" / f"{uuid4().hex}.edl.json"
             return True
         except (ValueError, OSError) as exc:
             self.app.status.setText(str(exc))
@@ -519,6 +592,7 @@ class Library:
         self.new_position = position
         self.list.setCurrentRow(index)
         self.reload_thumbs.start()
+        self.schedule_draft()
 
     def thumbnails(self):
         if not self.timeline or not self.list.isVisible():
@@ -540,6 +614,11 @@ class Library:
         self.controls()
         if not clip:
             return
+        if (
+            clip["source"] not in self.durations
+            and Path(clip["source"]) not in self.pending.values()
+        ):
+            self.pending[self.workers.submit(probe, clip["source"])] = Path(clip["source"])
         self.fields[0].setValue(clip["start"])
         self.fields[1].setValue(clip["end"])
         self.transport.set_clip(clip, self.new_position)
@@ -623,6 +702,9 @@ class Library:
             return
         try:
             start, end = (field.value() for field in self.fields)
+            limit = self.durations.get(self.current()["source"])
+            if limit and end > limit + 0.001:
+                raise ValueError(f"This recording ends at {limit:.3f} s. Move Out earlier.")
             if end - start < 1 / self.fps.currentData() - 1e-7:
                 raise ValueError("Keep at least one frame between In and Out.")
             self.timeline.trim(i, start, end)
@@ -678,11 +760,19 @@ class Library:
                     store.exported(project, path)
                 return f"Exported {path}"
 
-            self.app.run("Export", work, self.app.status.setText)
+            def done(message):
+                self.app.status.setText(message)
+                self.last_export = path
+                self.app.play_export.show()
+                self.app.locate_export.show()
+
+            self.app.run("Export", work, done)
         except (ValueError, OSError) as exc:
             self.app.status.setText(str(exc))
 
     def close(self):
+        if self.autosave.isActive():
+            self.flush_draft()
         self.timer.stop()
         self.transport.close()
         self.reload_thumbs.stop()
