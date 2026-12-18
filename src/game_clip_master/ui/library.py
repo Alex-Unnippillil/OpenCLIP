@@ -248,7 +248,8 @@ class Library:
 
     def editor(self, layout):
         layout.setSpacing(12)
-        bar = row(layout, 7)
+        self.toolbar = row(layout, 7)
+        bar = row(self.toolbar, 7)
         button(bar, "Open edit", self.pick, "compact", "folder")
         self.save_button = button(bar, "Save a copy", self.save_plan, "compact")
         self.undo_button = button(bar, "", self.undo, "compact", "undo")
@@ -260,8 +261,10 @@ class Library:
         self.undo_button.setAccessibleName("Undo")
         self.redo_button.setAccessibleName("Redo")
         bar.addStretch()
+        bar = row(self.toolbar, 7)
         self.find_button = button(bar, "Find highlights", self.search_source, "compact", "bolt")
         self.find_button.setToolTip("Rank the entire recording behind this cut as a new edit")
+        self.director_button = button(bar, "AI director", self.director, "compact", "brand")
         area = row(layout, 12)
         self.columns = area
         layout.setStretchFactor(area, 1)
@@ -319,12 +322,14 @@ class Library:
         layout.addWidget(self.sequence)
         options = panel(layout, 12, 9)
         self.export_row = row(options, 8)
-        bar = row(self.export_row, 8)
+        self.export_options = row(self.export_row, 8)
+        bar = row(self.export_options, 8)
         text(bar, "Style", "sub")
         self.style = choice(bar, list(STYLES), self.app.values["style"], self.app.play_style)
         text(bar, "Frame", "sub")
         self.ratio = choice(bar, ["16:9", "9:16"], "16:9")
         self.ratio.currentIndexChanged.connect(self.refresh_still)
+        bar = row(self.export_options, 8)
         text(bar, "FPS", "sub")
         self.fps = choice(bar, [24, 25, 30, 50, 60, 120], 30)
         text(bar, "Size", "sub")
@@ -353,11 +358,14 @@ class Library:
 
     def fit_editor(self, width):
         direction = QBoxLayout.Direction
-        for group in (self.columns, self.export_row):
+        for group in (self.toolbar, self.columns, self.export_options, self.export_row):
             required = sum(group.itemAt(i).minimumSize().width() for i in range(group.count()))
             group.setDirection(
                 direction.TopToBottom
-                if required + group.spacing() > width
+                if required
+                + group.spacing()
+                + (30 if group in (self.export_options, self.export_row) else 0)
+                > width
                 else direction.LeftToRight
             )
         self.sequence.setVisible(self.app.height() >= 730 and bool(self.timeline))
@@ -368,6 +376,7 @@ class Library:
         for widget in (
             self.save_button,
             self.find_button,
+            self.director_button,
             self.transport.play,
             self.transport.sound,
             self.export_button,
@@ -386,6 +395,15 @@ class Library:
         i = self.list.currentRow()
         if self.timeline and 0 <= i < len(self.timeline.clips):
             return self.timeline.clips[i]
+
+    def director(self):
+        from .director import Director
+
+        self.transport.pause()
+        try:
+            Director(self).run()
+        except (ValueError, OSError) as exc:
+            self.app.status.setText(str(exc))
 
     def search_source(self):
         if clip := self.current():

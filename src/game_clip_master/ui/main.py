@@ -753,8 +753,9 @@ class Window(QMainWindow):
         self.arm.setText(" Disable auto capture" if self.busy == "Auto" else " Enable auto capture")
         self.record.setText(" Stop" if self.busy == "Manual" else " Record")
         self.finish_button.setVisible(
-            self.busy in ("Manual", "Auto", "Import", "Window check", "Search", "Export")
+            self.busy in ("Manual", "Auto", "Import", "Window check", "Search", "Export", "Film")
         )
+        self.finish_button.setText("Pause film" if self.busy == "Film" else "Stop")
         self.finish_button.setEnabled(True)
         if not self.busy:
             self.state.setText("STANDBY")
@@ -775,6 +776,8 @@ class Window(QMainWindow):
                 break
             if key == "progress":
                 seconds, total, events = value
+                if self.busy == "Film":
+                    continue
                 if self.busy == "Manual":
                     self.elapsed.setText(clock(seconds))
                 if self.busy == "Export" and not self.controls.stop.is_set():
@@ -785,6 +788,8 @@ class Window(QMainWindow):
                     self.status.setText(f"Ranking highlights   ·   {clock(seconds)} analyzed")
                 elif not self.controls.stop.is_set():
                     self.status.setText(f"{self.busy}   ·   {clock(seconds)}   ·   {events} events")
+            elif key == "cinema":
+                self.status.setText(value)
             elif key == "saved":
                 if value["events"]:
                     self.status.setText(f"Saved {value['events']} clips")

@@ -14,7 +14,13 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Failed to build offline wheels.' }
     Copy-Item -LiteralPath 'Game-Clip-Master.cmd','README.md','LICENSE','NOTICE' -Destination $kit
     Copy-Item -LiteralPath 'docs' -Destination $kit -Recurse
-    foreach ($file in @('Install-Offline.ps1','Inventory.ps1','Inspect-LegionGamingAI.ps1',
+    # Keep Studio modules separate from the Apache-licensed package. No ML stack is imported by the helper.
+    $studio = Join-Path $kit 'studio'
+    [void](New-Item -Path $studio -ItemType Directory)
+    foreach ($module in @('core.py','cinematic.py','director.py','profiles.py','vision_companion.py')) {
+        Copy-Item -LiteralPath (Join-Path 'studio' $module) -Destination $studio
+    }
+    foreach ($file in @('studio_bridge.py','Install-Offline.ps1','Inventory.ps1','Inspect-LegionGamingAI.ps1',
                           'Inspect-LegionModels.ps1','inspect_onnx.py','Scan-StudioRecording.ps1','doctor.py')) {
         Copy-Item -LiteralPath (Join-Path 'tools' $file) -Destination $helpers
     }

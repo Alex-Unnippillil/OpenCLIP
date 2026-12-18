@@ -190,7 +190,7 @@ def new_job(source,game,highlights,input_dir,output_dir,style,unet,encoder,vae,m
     atomic(manifest,data)
     return manifest
 
-def execute(manifest,progress=lambda s:None,timeout=7200):
+def execute(manifest,progress=lambda s:None,timeout=7200,paused=lambda:False):
     manifest=Path(manifest).resolve()
     data=json.loads(manifest.read_text(encoding="utf-8"))
     if data.get("schema")!=1:
@@ -211,14 +211,22 @@ def execute(manifest,progress=lambda s:None,timeout=7200):
         outputs=Path(data["output_dir"]).resolve()
         catalog=core.local_json(8188,"/object_info",timeout=60)
         opts=data.get("options",{})
+        frames,steps=opts.get("frames",49),opts.get("steps",20)
+        if frames not in (49,81) or steps not in (20,25,30):
+            raise ValueError("Unsupported shot length or step count.")
+        def checkpoint():
+            if paused():
+                raise InterruptedError("Film paused. Submitted jobs stay in ComfyUI. Resume in AI director.")
+        checkpoint()
         reference=opts.get("reference","")
         ref_name=f"openclip-{folder.name}-reference.png" if reference else ""
-        graph_opts={"reference":ref_name,"lora":opts.get("lora",""),"strength":opts.get("strength",.75),"control":opts.get("control","canny")}
+        graph_opts={"frames":frames,"steps":steps,"reference":ref_name,"lora":opts.get("lora",""),"strength":opts.get("strength",.75),"control":opts.get("control","canny")}
         validate_graph(graph("x.mp4","x",1,*data["models"],**graph_opts),catalog)
         if reference:
             shutil.copy2(reference,inputs/ref_name)
         paths=[]
         for i,shot in enumerate(data["shots"]):
+            checkpoint()
             progress(f"Shot {i+1}/{len(data['shots'])}: {shot['state']}")
             if shot["state"]=="complete":
                 paths.append(core.media_path(shot["generated"]))
@@ -229,11 +237,12 @@ def execute(manifest,progress=lambda s:None,timeout=7200):
                 raise RuntimeError("Shot failed. Inspect manifest and ComfyUI errors; no automatic resubmission.")
             if shot["state"]=="new":
                 target=inputs/f"openclip-{folder.name}-{i:03}.mp4"
-                prepare(source,shot,target,49)
-                prompt=profiles.direction(data["game"],shot["event"],data["style"])
+                prepare(source,shot,target,frames)
+                prompt=shot.get("direction") or profiles.direction(data["game"],shot["event"],data["style"])
                 if opts.get("director_model"):
                     prompt=director.refine(opts["director_model"],source,shot,prompt)
                 nodes=validate_graph(graph(target.name,prompt,data["seed"],*data["models"],**graph_opts),catalog)
+                checkpoint()
                 shot.update(state="submitting",input=str(target),prompt=prompt)
                 atomic(manifest,data)
                 response=core.local_json(8188,"/prompt",{"prompt":nodes,
@@ -242,6 +251,7 @@ def execute(manifest,progress=lambda s:None,timeout=7200):
                 atomic(manifest,data)
             deadline=time.monotonic()+timeout
             while time.monotonic()<deadline:
+                checkpoint()
                 history=core.anime_status(shot["prompt_id"])
                 if history:
                     status=history.get("status",{})
