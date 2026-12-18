@@ -8,6 +8,7 @@ from PySide6.QtCore import QPoint, QSize, Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices, QIcon, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
+    QBoxLayout,
     QDoubleSpinBox,
     QFileDialog,
     QGridLayout,
@@ -252,6 +253,8 @@ class Library:
         self.save_button = button(bar, "Save a copy", self.save_plan, "compact")
         self.undo_button = button(bar, "", self.undo, "compact", "undo")
         self.redo_button = button(bar, "", lambda: self.undo(True), "compact", "redo")
+        for b in (self.undo_button, self.redo_button):
+            b.setFixedWidth(39)
         self.undo_button.setToolTip("Undo edit (Ctrl+Z)")
         self.redo_button.setToolTip("Redo edit (Ctrl+Y)")
         self.undo_button.setAccessibleName("Undo")
@@ -260,6 +263,7 @@ class Library:
         self.find_button = button(bar, "Find highlights", self.search_source, "compact", "bolt")
         self.find_button.setToolTip("Rank the entire recording behind this cut as a new edit")
         area = row(layout, 12)
+        self.columns = area
         layout.setStretchFactor(area, 1)
         left = panel(area, 12, 9)
         bar = row(left, 4)
@@ -267,7 +271,9 @@ class Library:
         bar.addStretch()
         button(bar, "Add video", self.add_file, "compact", "plus")
         self.list = QListWidget()
-        self.list.setMinimumHeight(196)
+        self.list.setMinimumHeight(185)
+        self.list.setMinimumWidth(180)
+        self.list.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.list.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.list.setSpacing(2)
@@ -312,7 +318,8 @@ class Library:
         self.sequence = SequenceMap(self)
         layout.addWidget(self.sequence)
         options = panel(layout, 12, 9)
-        bar = row(options, 8)
+        self.export_row = row(options, 8)
+        bar = row(self.export_row, 8)
         text(bar, "Style", "sub")
         self.style = choice(bar, list(STYLES), self.app.values["style"], self.app.play_style)
         text(bar, "Frame", "sub")
@@ -323,7 +330,7 @@ class Library:
         text(bar, "Size", "sub")
         self.side = choice(bar, [720, 1080, 1440, 2160], 1080)
         bar.addStretch()
-        self.export_button = button(bar, "Export MP4", self.export, "primary", "share")
+        self.export_button = button(self.export_row, "Export MP4", self.export, "primary", "share")
         self.hint = text(
             options, "Choose a local recording or open a saved edit list.", "small", True
         )
@@ -343,6 +350,18 @@ class Library:
             shortcut = QShortcut(QKeySequence(key), self.app.views["Editor"])
             shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
             shortcut.activated.connect(action)
+
+    def fit_editor(self, width):
+        direction = QBoxLayout.Direction
+        for group in (self.columns, self.export_row):
+            required = sum(group.itemAt(i).minimumSize().width() for i in range(group.count()))
+            group.setDirection(
+                direction.TopToBottom
+                if required + group.spacing() > width
+                else direction.LeftToRight
+            )
+        self.sequence.setVisible(self.app.height() >= 730 and bool(self.timeline))
+        self.transport.resize_frame()
 
     def controls(self):
         i = self.list.currentRow()
@@ -506,6 +525,7 @@ class Library:
         self.fields[0].setValue(clip["start"])
         self.fields[1].setValue(clip["end"])
         self.transport.set_clip(clip, self.new_position)
+        self.fit_editor(self.app.stack.width() - 28)
         self.new_position = None
         self.poster.setText("Loading preview…")
         self.request_frame()

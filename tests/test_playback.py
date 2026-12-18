@@ -106,7 +106,17 @@ def test_desktop_seek_trim_split_undo_and_persist(tmp_path, sample, monkeypatch)
         QTest.qWait(100)
         assert not lib.sequence.isVisible()
         page = window.views["Editor"]
-        assert page.horizontalScrollBar().maximum() == 0, page.widget().minimumSizeHint()
+        assert page.horizontalScrollBar().maximum() == 0, (
+            page.widget().minimumSizeHint(),
+            [
+                page.widget().layout().itemAt(i).minimumSize()
+                for i in range(page.widget().layout().count())
+            ],
+        )
+        lib.columns.itemAt(0).widget().setMinimumWidth(545)
+        window.resize(987, 650)
+        QTest.qWait(70)
+        assert page.horizontalScrollBar().maximum() == 0
         # Actual FFmpeg decoding, no dependency on an audio device.
         deadline = time.monotonic() + 20
         while lib.pending:

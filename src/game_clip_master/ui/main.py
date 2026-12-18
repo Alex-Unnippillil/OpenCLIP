@@ -170,8 +170,7 @@ class Window(QMainWindow):
             self.library.reload_thumbs.start()
         self.heading.setText(name)
         if name == "Editor":
-            self.library.sequence.setVisible(self.height() >= 730 and bool(self.library.timeline))
-            self.library.transport.resize_frame()
+            self.library.fit_editor(self.stack.width() - 28)
         self.subtitle.setText(PAGES[name])
         for key, b in self.nav.items():
             b.setChecked(key == name)
@@ -286,8 +285,7 @@ class Window(QMainWindow):
         if not hasattr(self, "capture_columns"):
             return
         if hasattr(self.library, "sequence"):
-            self.library.sequence.setVisible(self.height() >= 730 and bool(self.library.timeline))
-            self.library.transport.resize_frame()
+            self.library.fit_editor(self.stack.width() - 28)
         # Actual minimums depend on platform fonts and Windows text scaling.
         # Stack panels when the available space cannot fit both in one row.
         group = self.capture_columns
