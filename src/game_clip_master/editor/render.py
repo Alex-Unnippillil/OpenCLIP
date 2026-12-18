@@ -1,5 +1,6 @@
 """Normalize clips independently to keep decoder memory bounded on long timelines."""
 
+import math
 import os
 import shutil
 import subprocess
@@ -32,6 +33,20 @@ def framing(ratio, short_side, portrait="crop"):
             "setsar=1[game];[blur][game]overlay=(W-w)/2:(H-h)/2:shortest=1"
         )
     return f"scale={size}:force_original_aspect_ratio=increase,crop={size}"
+
+
+def frame_counts(clips, fps):
+    """Round the assembled playhead, never the duration of each cut in isolation."""
+    previous = 0
+    elapsed = 0.0
+    for clip in clips:
+        length = clip["end"] - clip["start"]
+        if length < 1 / fps - 1e-7:
+            raise ValueError("A clip must contain at least one output frame")
+        elapsed += length
+        boundary = math.floor(elapsed * fps + 0.5 + 1e-8)
+        yield boundary - previous
+        previous = boundary
 
 
 def encode(args, controls, elapsed, total, log):
@@ -93,7 +108,6 @@ def render(
     filters = grade(style if style is not None else edl.get("style", "Auto"))
     if short_side is None:
         short_side = edl.get("short_side", 1080)
-    expected = sum(c["end"] - c["start"] for c in edl["clips"])
     elapsed = 0.0
     if output.suffix.lower() != ".mp4" or output.exists():
         raise ValueError("Supply a new .mp4 output path")
@@ -110,6 +124,8 @@ def render(
             raise ValueError(f"End exceeds video duration for {source}")
     audio = any(m.audio for m in sources.values())
     fps = int(edl["output_fps"])
+    counts = list(frame_counts(edl["clips"], fps))
+    expected = sum(counts) / fps
     codec = edl.get("video_codec", "h264") if codec is None else codec
     device = edl.get("encode_on", "auto") if device is None else device
     portrait = edl.get("portrait_fit", "crop") if portrait is None else portrait
@@ -124,18 +140,27 @@ def render(
         names = []
         for i, clip in enumerate(edl["clips"]):
             source = sources[edl_path.parent / clip["source"]]
-            length = clip["end"] - clip["start"]
-            if length < 1 / fps - 1e-7:
-                raise ValueError("A clip must contain at least one output frame")
+            length = counts[i] / fps
             part = folder / f"part-{i}.mkv"
-            args = [*FFMPEG, *LOCAL, "-ss", str(clip["start"]), "-i", str(source.path)]
+            # When a cut rounds up, hold its last frame and pad audio instead of
+            # leaking footage or speech past the user's Out point.
+            args = [
+                *FFMPEG,
+                *LOCAL,
+                "-ss",
+                str(clip["start"]),
+                "-t",
+                str(clip["end"] - clip["start"]),
+                "-i",
+                str(source.path),
+            ]
             if audio and not source.audio:
                 args += ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]
             args += [
                 "-map",
                 "0:v:0",
                 "-vf",
-                f"{fit},setsar=1,fps={fps}{filters}",
+                f"{fit},setsar=1,fps={fps}:start_time=0,tpad=stop_mode=clone:stop=2{filters}",
                 *encoder.args(),
             ]
             if audio:
@@ -200,6 +225,8 @@ def render(
                 *subtitles,
                 "-c:v",
                 "copy",
+                "-video_track_timescale",
+                str(fps),
                 *(["-tag:v", "hvc1"] if codec == "hevc" else []),
                 "-c:a",
                 "aac",
@@ -219,8 +246,8 @@ def render(
             raise RuntimeError(
                 "Rendered codec, dimensions or audio differ from the requested output"
             )
-        if abs(result.duration - expected) > len(edl["clips"]) / fps + 0.05:
-            raise RuntimeError("Rendered duration differs from the edit list")
+        if result.frames != sum(counts) or abs(result.duration - expected) > 0.5 / fps + 0.001:
+            raise RuntimeError("Rendered frame count or duration differs from the edit list")
         # Publish only a complete export, without a race that could overwrite a file.
         try:
             os.link(completed, output)

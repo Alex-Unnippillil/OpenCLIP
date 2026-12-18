@@ -111,3 +111,59 @@ def test_edit_output_in_desktop(tmp_path, sample, monkeypatch):
     finally:
         window.close()
         app.processEvents()
+
+
+@pytest.mark.parametrize("fps", [24, 25, 30, 50, 60, 120])
+def test_fractional_cuts_round_the_sequence_clock(fps):
+    from game_clip_master.editor.render import frame_counts
+
+    clips = [dict(start=0.73, end=1.081)] * 20
+    counts = list(frame_counts(clips, fps))
+    assert all(abs(sum(counts[:n]) - fps * n * 0.351) <= 0.500001 for n in range(1, 21))
+    if fps == 30:
+        assert sum(counts) == 211
+    with pytest.raises(ValueError, match="one output frame"):
+        list(frame_counts([dict(start=0, end=0.002)], fps))
+
+
+def test_render_exact_frame_count_and_rate_across_fractional_cuts(tmp_path, sample):
+    import json
+
+    source = sample()
+    plan = project(source)
+    plan["aspect_ratio"] = "16:9"
+    plan["output_fps"] = 30
+    plan["clips"] = [
+        dict(
+            source=str(source),
+            start=0.201,
+            end=0.552,
+            captions=[dict(start=0.225, end=0.432, text=f"Goal {i}")],
+        )
+        for i in range(6)
+    ]
+    path = tmp_path / "clock.json"
+    save(path, plan)
+    output = tmp_path / "reel.mp4"
+    render(path, output, 72, device="cpu")
+    media = probe(output)
+    assert media.frames == 63 and media.duration == pytest.approx(2.1, abs=0.002)
+    timings = json.loads(
+        run(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-show_entries",
+                "stream=codec_type,avg_frame_rate,duration",
+                "-of",
+                "json",
+                str(output),
+            ]
+        )
+    )
+    streams = {item["codec_type"]: item for item in timings["streams"]}
+    assert streams["video"]["avg_frame_rate"] == "30/1"
+    assert float(streams["audio"]["duration"]) == pytest.approx(2.1, abs=0.035)
+    subs = run(["ffmpeg", "-v", "error", "-i", str(output), "-map", "0:s:0", "-f", "srt", "-"])
+    assert "00:00:01,779 --> 00:00:01,986" in subs and "Goal 5" in subs
