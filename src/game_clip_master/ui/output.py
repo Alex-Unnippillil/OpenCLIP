@@ -3,7 +3,7 @@
 from PySide6.QtWidgets import QDialog
 
 from ..editor.encoding import CODECS, DEVICES, PORTRAIT, frame_size
-from .widgets import box, button, choice, panel, row, text
+from .widgets import box, button, check, choice, panel, row, text
 
 
 class OutputSettings(QDialog):
@@ -27,6 +27,11 @@ class OutputSettings(QDialog):
         self.device.setAccessibleName("Encoding device")
         self.help = text(media, "", "sub", True)
         self.device_help = text(media, "", "small", True)
+        self.include = check(
+            media,
+            "Include a selectable caption track when available",
+            plan.get("include_captions", True),
+        )
         framing = panel(form, 14, 8)
         bar = row(framing)
         text(bar, "Frame", "strong")

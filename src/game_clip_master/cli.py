@@ -66,6 +66,9 @@ def parser():
     edit.add_argument("--codec", choices=CODECS)
     edit.add_argument("--encode-on", choices=DEVICES)
     edit.add_argument("--portrait-fit", choices=PORTRAIT)
+    subtitles = commands.add_parser("subtitles", help="Export timed captions to SRT or ASS")
+    subtitles.add_argument("edl", type=Path)
+    subtitles.add_argument("output", type=Path)
     legion = commands.add_parser("import-legion", help="Import local videoInfo.json events")
     legion.add_argument("metadata", type=Path)
     legion.add_argument("folder", type=Path)
@@ -155,6 +158,13 @@ def parser():
 
 
 def execute(args, controls=None):
+    if args.command == "subtitles":
+        from .editor import load
+        from .editor.captions import write_subtitles
+
+        edl = load(args.edl)
+        count = write_subtitles(edl["clips"], args.output, edl["aspect_ratio"])
+        return {"captions": count, "output": str(args.output.resolve())}
     if args.command == "import-legion":
         from .moments import import_events
 

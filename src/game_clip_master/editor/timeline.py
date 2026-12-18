@@ -40,6 +40,17 @@ class Timeline:
         if not clip["start"] + 1 / fps - 1e-7 <= seconds <= clip["end"] - 1 / fps + 1e-7:
             raise ValueError("Move the playhead inside the cut, at least one frame from each end.")
         left, right = clip | {"end": seconds}, clip | {"start": seconds}
+        if "captions" in clip:
+            left["captions"] = [
+                c | {"end": min(c["end"], seconds)}
+                for c in clip["captions"]
+                if c["start"] < seconds
+            ]
+            right["captions"] = [
+                c | {"start": max(c["start"], seconds)}
+                for c in clip["captions"]
+                if c["end"] > seconds
+            ]
         for part in (left, right):
             if "moment" in part and not part["start"] <= part["moment"] < part["end"]:
                 for key in ("moment", "score", "label"):
@@ -53,6 +64,18 @@ class Timeline:
         self.record(index)
         self.clips.append(clip.copy())
         return len(self.clips) - 1
+
+    def set_captions(self, index, clips):
+        updated = [
+            c | {"captions": other.get("captions", [])}
+            if c.get("captions", []) != other.get("captions", [])
+            else c
+            for c, other in zip(self.clips, clips, strict=True)
+        ]
+        if updated != self.clips:
+            validate(self.plan | {"clips": updated})
+            self.record(index)
+            self.plan["clips"] = updated
 
     def trim(self, index, start, end):
         updated = self.clips[index] | {"start": float(start), "end": float(end)}

@@ -3,11 +3,12 @@
 from bisect import bisect_right
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtCore import Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QPainter, QPixmap
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer, QVideoSink
-from PySide6.QtWidgets import QSizePolicy, QSlider, QWidget
+from PySide6.QtWidgets import QLabel, QSizePolicy, QSlider, QWidget
 
+from ..editor.captions import at, sequence
 from ..media import VIDEO, local_path
 from .art import MINT
 from .widgets import button, row, text
@@ -66,6 +67,14 @@ class Scrubber(QSlider):
         self.setSliderDown(False)
 
 
+class Monitor(QLabel):
+    resized = Signal()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.resized.emit()
+
+
 class Transport:
     def __init__(self, editor, layout):
         self.editor = editor
@@ -84,10 +93,22 @@ class Transport:
         self.seek_target = None
         self.debounce = QTimer(self.app, singleShot=True, interval=85)
         self.debounce.timeout.connect(editor.request_frame)
-        self.poster = text(layout, "Open a recording to preview it", "poster")
+        self.poster = Monitor("Open a recording to preview it")
+        self.poster.setObjectName("poster")
+        self.poster.setTextFormat(Qt.TextFormat.PlainText)
+        self.poster.resized.connect(self.resize_frame)
+        layout.addWidget(self.poster)
         self.poster.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.poster.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
         self.poster.setMinimumSize(260, 175)
+        self.subtitle = QLabel(self.poster)
+        self.subtitle.setTextFormat(Qt.TextFormat.PlainText)
+        self.subtitle.setWordWrap(True)
+        self.subtitle.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.subtitle.setStyleSheet(
+            "background:rgba(4,8,16,205);color:white;padding:3px 8px;border-radius:5px;font-weight:600;"
+        )
+        self.subtitle.hide()
         layout.setStretchFactor(self.poster, 1)
         self.scrub = Scrubber()
         layout.addWidget(self.scrub)
@@ -128,7 +149,25 @@ class Transport:
         self.scrub.setValue(ms)
         self.scrub.blockSignals(False)
         self.time.setText(timecode(self.scrub.value()))
+        self.show_caption()
         self.editor.sequence.update()
+
+    def show_caption(self):
+        clip = self.editor.current()
+        line = at(clip, self.scrub.value() / 1000) if clip else ""
+        if not line:
+            self.subtitle.hide()
+            return
+        self.subtitle.setText(line)
+        width = min(
+            int(self.poster.width() * 0.90),
+            self.subtitle.fontMetrics().horizontalAdvance(line) + 32,
+        )
+        height = min(self.poster.height() - 12, max(28, self.subtitle.heightForWidth(width)))
+        self.subtitle.setGeometry(
+            (self.poster.width() - width) // 2, self.poster.height() - height - 10, width, height
+        )
+        self.subtitle.show()
 
     def mute(self):
         self.audio.setMuted(not self.audio.isMuted())
@@ -228,6 +267,7 @@ class Transport:
                 Qt.TransformationMode.SmoothTransformation,
             )
         )
+        self.show_caption()
 
     def progress(self, ms):
         if self.playing and self.seek_target is None:
@@ -271,6 +311,7 @@ class SequenceMap(QWidget):
         self.times = [0.0]
         for c in self.editor.timeline.clips:
             self.times.append(self.times[-1] + c["end"] - c["start"])
+        self.cues = list(sequence(self.editor.timeline.clips))
         self.show()
         self.update()
 
@@ -309,6 +350,14 @@ class SequenceMap(QWidget):
                         45,
                         p.fontMetrics().elidedText(label, Qt.TextElideMode.ElideRight, w - 16),
                     )
+            for cue in self.cues:
+                p.fillRect(
+                    2 + round(cue.start * scale),
+                    58,
+                    max(1, round((cue.end - cue.start) * scale) - 1),
+                    3,
+                    QColor("#ffc56a"),
+                )
             time = self.times[selected] + self.editor.transport.scrub.value() / 1000 - clip["start"]
             pos = max(2, min(self.width() - 2, 2 + round(time * scale)))
             p.fillRect(pos - 1, 17, 2, 45, QColor("white"))

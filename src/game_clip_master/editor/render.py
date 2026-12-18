@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 from ..media import FFMPEG, LOCAL, local_path, probe, run
 from ..styles import grade
 from . import load
+from .captions import sequence, write_subtitles
 from .encoding import PORTRAIT, frame_size, select_encoder
 
 
@@ -160,10 +161,33 @@ def render(
             elapsed += length
             if controls:
                 controls.report(elapsed, expected, i + 1)
-            names.append(f"file '{part.name}'\n")
+            # Pin the next cut to the edit clock instead of accumulating container rounding.
+            names.append(f"file '{part.name}'\nduration {length:.9f}\n")
         manifest = folder / "parts.txt"
         manifest.write_text("".join(names), encoding="ascii")
         completed = folder / "finished.mp4"
+        subtitles = []
+        if edl.get("include_captions", True) and any(sequence(edl["clips"])):
+            track = folder / "captions.srt"
+            write_subtitles(edl["clips"], track)
+            subtitles = [
+                "-f",
+                "srt",
+                "-i",
+                str(track),
+                "-map",
+                "0:v:0",
+                "-map",
+                "0:a:0?",
+                "-map",
+                "1:s:0",
+                "-c:s",
+                "mov_text",
+                "-metadata:s:s:0",
+                "handler_name=Captions",
+                "-disposition:s:0",
+                "default",
+            ]
         encode(
             [
                 *FFMPEG,
@@ -173,6 +197,7 @@ def render(
                 "1",
                 "-i",
                 str(manifest),
+                *subtitles,
                 "-c:v",
                 "copy",
                 *(["-tag:v", "hvc1"] if codec == "hevc" else []),

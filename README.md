@@ -2,7 +2,7 @@
 
 Independent, local-first Windows gaming and AI video workstation. Not affiliated with Lenovo or OpenCLIP maintainers. No proprietary Lenovo files, models or assets are redistributed.
 
-![Game Clip Master 0.4 editing the built-in Skyline flight sequence](docs/screens/editor.png)
+![Game Clip Master 0.5 editing the built-in Skyline flight sequence](docs/screens/editor.png)
 
 **Try it without recording.** Choose **Capture → Try demo**, press **Space** and jump to a marked event. Split with **S**, undo with **Ctrl+Z**, then choose **Export MP4**. [The editor guide](docs/editor.md) covers multi-source edits, draft recovery, ranked highlights, Legion metadata and local film generation.
 
@@ -29,6 +29,7 @@ Double-click **Game-Clip-Master.cmd** or run `.\.venv-gcm\Scripts\gcm.exe deskto
 | Use timestamps from a recording | **Import video** accepts [Legion-style JSON](docs/editor.md#bring-in-legion-events) |
 | Direct an anime sequence | **Editor → AI director** offers editable shots, optional local Ollama suggestions and [Wan VACE generation](docs/editor.md#local-generation-setup) |
 | Recover an edit | **Editor → Drafts** |
+| Edit timed text and save SRT, ASS or selectable MP4 subtitles | [Editor → Captions](docs/editor.md#captions) |
 | Export H.264, HEVC or AV1 with NVENC or CPU | [MP4 settings](docs/editor.md#export-settings) next to **Export MP4** |
 | Keep the entire HUD in a vertical clip | **MP4 settings → 9:16 → Full frame with blurred background** |
 

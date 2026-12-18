@@ -22,6 +22,11 @@ def validate(edl):
             raise ValueError(f"Invalid time range for clip {index}")
         if not all(math.isfinite(clip.get(k, 0)) for k in ("moment", "score")):
             raise ValueError("Event times and scores must be finite")
+        previous = 0
+        for line in clip.get("captions", []):
+            if not previous <= line["start"] < line["end"] < math.inf:
+                raise ValueError(f"Captions on cut {index + 1} must be ordered and not overlap.")
+            previous = line["end"]
         local_path(clip["source"])
     return edl
 

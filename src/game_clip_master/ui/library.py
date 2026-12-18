@@ -279,6 +279,8 @@ class Library:
         bar = row(self.toolbar, 7)
         self.find_button = button(bar, "Find highlights", self.search_source, "compact", "bolt")
         self.find_button.setToolTip("Rank the entire recording behind this cut as a new edit")
+        self.captions_button = button(bar, "Captions", self.captions, "compact")
+        self.captions_button.setToolTip("Edit timed text or save SRT and ASS subtitles")
         self.director_button = button(bar, "AI director", self.director, "compact", "brand")
         area = row(layout, 12)
         self.columns = area
@@ -399,6 +401,7 @@ class Library:
         for widget in (
             self.save_button,
             self.find_button,
+            self.captions_button,
             self.director_button,
             self.transport.play,
             self.transport.sound,
@@ -429,6 +432,15 @@ class Library:
         except (ValueError, OSError) as exc:
             self.app.status.setText(str(exc))
 
+    def captions(self):
+        from .captions import Captions
+
+        if self.current():
+            self.transport.pause()
+            dialog = Captions(self)
+            dialog.exec()
+            dialog.deleteLater()
+
     def search_source(self):
         if clip := self.current():
             self.transport.pause()
@@ -450,6 +462,7 @@ class Library:
                 video_codec=dialog.codec.currentData(),
                 encode_on=dialog.device.currentData(),
                 portrait_fit=dialog.portrait.currentData(),
+                include_captions=dialog.include.isChecked(),
             )
             self.format_label()
             self.ratio.setCurrentText(dialog.ratio.currentText())

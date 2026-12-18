@@ -263,7 +263,15 @@ def film(home, controls, report, *, shots=None, options=None, resume=None):
         validate_setup(options)
         if not 1 <= len(shots) <= 10:
             raise ValueError("Choose up to ten shots.")
-        plan = validate(dict(project=uuid4().hex, aspect_ratio="16:9", output_fps=16, clips=shots))
+        plan = validate(
+            dict(
+                project=uuid4().hex,
+                aspect_ratio="16:9",
+                output_fps=16,
+                clips=shots,
+                include_captions=False,
+            )
+        )
         if any(
             not 0.25 <= s["end"] - s["start"] <= (options["frames"] - 1) / 16 + 1e-6 for s in shots
         ):

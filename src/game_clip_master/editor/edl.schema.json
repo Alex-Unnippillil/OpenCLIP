@@ -66,6 +66,19 @@
             "minimum": 0,
             "maximum": 1
           },
+          "captions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["start", "end", "text"],
+              "properties": {
+                "start": {"type": "number", "minimum": 0},
+                "end": {"type": "number", "exclusiveMinimum": 0},
+                "text": {"type": "string", "maxLength": 240, "pattern": "\\S", "not": {"pattern": "[\\u0000-\\u001f]"}}
+              }
+            }
+          },
           "direction": {
             "type": "string",
             "minLength": 1,
@@ -87,6 +100,7 @@
         "Geek"
       ]
     },
+    "include_captions": {"type": "boolean"},
     "video_codec": {"enum": ["h264", "hevc", "av1"]},
     "encode_on": {"enum": ["auto", "cpu", "nvenc"]},
     "portrait_fit": {"enum": ["crop", "fit"]},

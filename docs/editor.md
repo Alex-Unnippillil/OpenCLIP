@@ -30,9 +30,20 @@ Playback shows the source. Paused previews include framing and the selected grad
 
 **Drafts** lists the ten most recent local autosaves and opens the full drafts folder. Applied changes and output settings save after a short delay and when changing projects or closing the app. Each newly opened edit gets a separate draft on modification. Pending In and Out fields require **Apply**. Use **Save a copy** to keep a named edit. Undo history lasts for the open session. Keep all referenced recordings in place.
 
+## Captions
+
+In the demo, select **Editor → Captions → Use event labels**. The editor adds a short title near each event on cuts that have no visible lines. Select a line and choose **Apply and jump**. A gold bar under the cut marks the caption. Scrub or play to review the text.
+
+- **Add at playhead** opens a new line, or edits the line currently under the playhead. Enter In and Out in seconds relative to that cut. Lines cannot overlap. The list shows times in the assembled video.
+- **Apply captions** saves the changes as one undoable edit. The text follows its cut through trims, splits, reordering and draft recovery. Shortening a cut hides out-of-range text. Extending it can reveal the text again.
+- **Save SRT** writes plain subtitles with millisecond times. **Save ASS** writes styled subtitles with centisecond times. Both use the current sequence order and trim. Choose a fresh filename. The files remain separate even if you cancel the dialog.
+- MP4 exports include a selectable text track when captions are present. Turn it off under **MP4 settings** to omit text from the video. Players choose the appearance and whether to display the track. Some sharing services discard it. Review text before sharing and keep drafts private.
+
 ## Export settings
 
 Select the **H.264 · Auto** button next to **Export MP4** to change the codec, encoder or vertical layout. The button shows the current choices. Save a copy or reopen a draft to reuse them.
+
+![MP4 settings for a vertical video with full gameplay and captions](screens/output.png)
 
 | Goal | Setting |
 | --- | --- |
@@ -133,6 +144,8 @@ $gcm = ".\.venv-gcm\Scripts\gcm.exe"
 $cuts = & $gcm highlights .\round.mp4 --engine mobileclip2 --query "victory celebration" --count 3 --seconds 5 | ConvertFrom-Json
 & $gcm render-edl $cuts.edl .\reel.mp4 --short-side 720
 & $gcm render-edl .\vertical.edl.json .\full.mp4 --codec hevc --encode-on auto --portrait-fit fit
+& $gcm subtitles .\vertical.edl.json .\captions.srt
+& $gcm subtitles .\vertical.edl.json .\captions.ass
 ```
 
 Use `gcm.exe` explicitly in PowerShell. Saved style, size, codec, encoder and vertical layout apply when their render flags are omitted. The last example assumes you saved a 9:16 edit. The portrait setting has no effect on a 16:9 edit.
