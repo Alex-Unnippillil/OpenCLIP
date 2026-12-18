@@ -66,6 +66,10 @@ jobs:
           .\tools\Install-GCM.ps1 -Dev -OpenVINO
       - run: .\.venv-gcm\Scripts\python.exe -m compileall -q src tools
       - run: .\.venv-gcm\Scripts\python.exe -m pytest -q
+      - name: Exercise the desktop with native Windows fonts and controls
+        env:
+          QT_QPA_PLATFORM: windows
+        run: .\.venv-gcm\Scripts\python.exe -m pytest -q tests/test_native.py -k desktop
       - run: .\.venv-gcm\Scripts\gcm.exe doctor --probe-encoders
       - name: Exercise diagnostics without installed Lenovo software
         shell: powershell

@@ -89,7 +89,7 @@ def test_desktop_saves_games_imports_edits_and_renders(tmp_path, sample, monkeyp
     monkeypatch.setenv("QT_QPA_PLATFORM", os.getenv("QT_QPA_PLATFORM", "offscreen"))
     pytest.importorskip("PySide6")
     from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QApplication
+    from PySide6.QtWidgets import QApplication, QBoxLayout
 
     from game_clip_master.ui.main import Window
 
@@ -118,6 +118,17 @@ def test_desktop_saves_games_imports_edits_and_renders(tmp_path, sample, monkeyp
             page.widget().minimumSizeHint(),
             [page.widget().layout().itemAt(i).minimumSize() for i in range(3)],
         )
+        # Exercise wrapping even on platforms with compact default font metrics.
+        first_panel = window.capture_columns.itemAt(0).widget()
+        first_panel.setMinimumWidth(530)
+        window.resize(984, 650)
+        QTest.qWait(70)
+        assert window.capture_columns.direction() == QBoxLayout.Direction.TopToBottom
+        assert page.horizontalScrollBar().maximum() == 0
+        first_panel.setMinimumWidth(0)
+        window.resize(1230, 776)
+        QTest.qWait(70)
+        assert window.capture_columns.direction() == QBoxLayout.Direction.LeftToRight
         window.events_link.click()
         enabled, events, _ = window.game_rows["pubg"]
         enabled.click()

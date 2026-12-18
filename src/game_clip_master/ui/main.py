@@ -11,6 +11,7 @@ from queue import Empty, SimpleQueue
 from PySide6.QtCore import QSize, QTimer
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
+    QBoxLayout,
     QDialog,
     QFileDialog,
     QFrame,
@@ -215,7 +216,7 @@ class Window(QMainWindow):
         self.state = text(bar, "STANDBY", "mint")
         bar.addStretch()
         text(left, "Automatic highlights", "hero")
-        self.summary = text(left, "", "sub")
+        self.summary = text(left, "", "sub", True)
         left.addSpacing(6)
         bar = row(left)
         self.arm = button(bar, " Enable auto capture", self.toggle_auto, "primary", "play")
@@ -234,6 +235,7 @@ class Window(QMainWindow):
             bar.addWidget(tile, 1)
             self.tiles[name] = tile
         group = row(layout, 16)
+        self.capture_columns = group
         auto = panel(group, pad=18, gap=13)
         head = row(auto)
         glyph(head, "timer")
@@ -269,6 +271,25 @@ class Window(QMainWindow):
         self.record = button(bar, " Record", self.toggle_manual, "record", "dot")
         group.setStretch(0, 1)
         group.setStretch(1, 1)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if not hasattr(self, "capture_columns"):
+            return
+        # Actual minimums depend on platform fonts and Windows text scaling.
+        # Stack panels when the available space cannot fit both in one row.
+        group = self.capture_columns
+        required = sum(group.itemAt(i).minimumSize().width() for i in range(group.count()))
+        layout = self.views["Capture"].widget().layout()
+        gutter = (
+            layout.contentsMargins().right()
+            + self.views["Capture"].verticalScrollBar().sizeHint().width()
+        )
+        width = self.stack.width() - gutter
+        direction = QBoxLayout.Direction
+        group.setDirection(
+            direction.TopToBottom if required + group.spacing() > width else direction.LeftToRight
+        )
 
     def events_page(self, layout):
         desc = panel(layout, 14, 6)
