@@ -3,7 +3,8 @@
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QLineEdit, QPlainTextEdit
 
-from ..editor.titles import generate, outline
+from ..editor.titles import TONES, generate, outline
+from .model_picker import ModelPicker
 from .widgets import box, button, check, choice, panel, row, text
 
 
@@ -12,11 +13,15 @@ class TitleDialog(QDialog):
         super().__init__(editor.app)
         self.editor = editor
         self.setWindowTitle("Highlight details")
-        self.resize(607, 520)
+        self.resize(675, 538)
         form = box(self, pad=17, gap=9)
         top = row(form)
         text(top, "Title and description", "headline")
         top.addStretch()
+        self.previous = None
+        self.swap = button(top, "Swap draft", self.swap_draft, "compact")
+        self.swap.setEnabled(False)
+        self.swap.setToolTip("Compare the current text with your previous draft")
         self.labels = button(top, "Use event labels", self.from_events, "compact")
         options = panel(form, 12, 7)
         self.context = QLineEdit()
@@ -25,16 +30,21 @@ class TitleDialog(QDialog):
         options.addWidget(self.context)
         bar = row(options, 6)
         self.engine = choice(bar, ["Ollama", "llama.cpp"], "Ollama")
-        self.model = QLineEdit(editor.app.values.get("ollama_vision", ""))
+        self.model = QLineEdit(
+            editor.app.values.get("ollama_titles", editor.app.values.get("ollama_vision", ""))
+        )
         self.model.setPlaceholderText("Installed local model name")
         self.model.setMaxLength(130)
         bar.addWidget(self.model, 1)
+        self.picker = ModelPicker(self, bar)
         self.browse = button(bar, "Choose GGUF", self.choose, "compact")
         self.browse.hide()
         self.engine.currentIndexChanged.connect(self.change)
         self.path = None
         self.draft = button(bar, "Generate", self.generate, "compact", "bolt")
         bar = row(options)
+        self.tone = choice(bar, list(TONES), "Recap")
+        self.tone.setAccessibleName("Writing style")
         self.speech = check(bar, "Use visible captions", False)
         self.frames = check(bar, "Use frames with a vision model", False)
         self.note = text(
@@ -67,6 +77,7 @@ class TitleDialog(QDialog):
     def change(self):
         local = self.engine.currentIndex() == 1
         self.model.setVisible(not local)
+        self.picker.button.setVisible(not local)
         self.frames.setEnabled(not local)
         self.browse.setVisible(local)
         self.note.setText(
@@ -97,7 +108,16 @@ class TitleDialog(QDialog):
         )
         self.apply.setEnabled(count <= 600 and "\x00" not in str(data["description"]))
 
+    def swap_draft(self):
+        if self.previous is not None:
+            self.fill(self.previous)
+            self.note.setText("Showing the previous draft. Swap again to compare.")
+
     def fill(self, data):
+        current = self.result_text()
+        if current != data:
+            self.previous = current
+            self.swap.setEnabled(True)
         self.title.setText(data["title"])
         self.description.setPlainText(data["description"])
 
@@ -116,11 +136,12 @@ class TitleDialog(QDialog):
             return
         self.busy(True)
         self.note.setText("Drafting locally… Cancel closes this review and discards the result.")
-        self.task = self.editor.app.executor.submit(
+        self.task = self.editor.workers.submit(
             generate,
             self.editor.timeline.clips.copy(),
             context=self.context.text(),
             model=self.model.text(),
+            tone=self.tone.currentText(),
             gguf=self.path if local else None,
             transcript=self.speech.isChecked(),
             frames=not local and self.frames.isChecked(),
@@ -131,6 +152,7 @@ class TitleDialog(QDialog):
         for widget in (
             self.draft,
             self.engine,
+            self.tone,
             self.model,
             self.browse,
             self.context,
@@ -138,6 +160,8 @@ class TitleDialog(QDialog):
             self.labels,
         ):
             widget.setEnabled(not active)
+        self.swap.setEnabled(not active and self.previous is not None)
+        self.picker.button.setEnabled(not active and not self.picker.timer.isActive())
         self.frames.setEnabled(not active and self.engine.currentIndex() == 0)
         self.title.setReadOnly(active)
         self.description.setReadOnly(active)
@@ -153,6 +177,8 @@ class TitleDialog(QDialog):
         self.busy(False)
         try:
             self.fill(self.task.result())
+            if self.engine.currentIndex() == 0:
+                self.editor.app.update_pref("ollama_titles", self.model.text().strip())
             self.note.setText("AI draft ready. Check names, scores and outcomes before sharing.")
         except Exception as exc:
             self.note.setText(str(exc)[:169])

@@ -104,3 +104,86 @@ def test_mp4_metadata_and_editor(sample, tmp_path, monkeypatch):
     finally:
         window.close()
         app.processEvents()
+
+
+def test_model_discovery_style_and_comparing_drafts(sample, tmp_path, monkeypatch):
+    import time
+
+    monkeypatch.setenv("QT_QPA_PLATFORM", os.getenv("QT_QPA_PLATFORM", "offscreen"))
+    pytest.importorskip("PySide6.QtMultimedia")
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication
+
+    from game_clip_master.editor.titles import TONES
+    from game_clip_master.ui.main import Window
+    from game_clip_master.ui.titles import TitleDialog
+
+    calls = []
+
+    def service(port, route, payload=None, timeout=None):
+        calls.append(route)
+        assert port == 11434
+        if route == "/api/tags":
+            assert payload is None
+            return {
+                "models": [
+                    {"name": "relay", "remote_host": "other"},
+                    {"name": "cloud-only"},
+                    {"name": "writer:latest"},
+                    {"name": "writer:latest"},
+                    {},
+                ]
+            }
+        assert route == "/api/chat"
+        assert TONES["Shorts"] in payload["messages"][0]["content"]
+        assert "images" not in payload["messages"][1]
+        return {
+            "message": {
+                "content": json.dumps({"title": "Last shot", "description": "Overtime play."})
+            }
+        }
+
+    monkeypatch.setattr(cinema, "api", service)
+    app = QApplication.instance() or QApplication([])
+    path = tmp_path / "project.json"
+    save(path, project(sample()))
+    window = Window(tmp_path)
+    try:
+        window.show()
+        assert window.library.load(path)
+        d = TitleDialog(window.library)
+        d.show()
+        d.title.setText("My draft")
+        assert not calls
+
+        def wait(timer):
+            deadline = time.monotonic() + 8
+            while timer.isActive() and time.monotonic() < deadline:
+                QTest.qWait(20)
+                time.sleep(0.01)
+            assert not timer.isActive(), d.note.text()
+
+        d.picker.button.click()
+        wait(d.picker.timer)
+        assert d.model.text() == "writer:latest" and calls == ["/api/tags"]
+        d.tone.setCurrentText("Shorts")
+        d.draft.click()
+        wait(d.timer)
+        assert d.title.text() == "Last shot", d.note.text()
+        assert window.values["ollama_titles"] == "writer:latest"
+        assert calls == ["/api/tags", "/api/tags", "/api/chat"]
+        d.swap.click()
+        assert d.title.text() == "My draft"
+        d.swap.click()
+        assert d.title.text() == "Last shot"
+        monkeypatch.setattr(cinema, "local_models", lambda: ["alpha:1", "vision:small"])
+        d.picker.button.click()
+        wait(d.picker.timer)
+        d.picker.menu.actions()[1].trigger()
+        assert d.model.text() == "vision:small"
+        d.picker.menu.hide()
+        d.reject()
+        assert "title" not in window.library.timeline.plan
+    finally:
+        window.close()
+        app.processEvents()

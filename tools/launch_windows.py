@@ -22,7 +22,7 @@ def boot():
         (ROOT / "automatic").unlink(missing_ok=True)
         state.unlink(missing_ok=True)
     active = None
-    if checking and len(sys.argv) == 3:
+    if checking and len(sys.argv) == 3 and "--restore" not in sys.argv:
         active = Path(sys.argv[2]).resolve()
     elif state.is_file():
         sha = json.loads(state.read_text("utf-8"))["sha"]
@@ -50,6 +50,8 @@ def boot():
             "game_clip_master.ui.audio",
             "game_clip_master.ui.tracking",
             "game_clip_master.ui.review",
+            "game_clip_master.ui.titles",
+            "game_clip_master.ui.updates",
             "game_clip_master.updates",
         ):
             importlib.import_module(module)

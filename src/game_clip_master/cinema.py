@@ -93,17 +93,38 @@ def api(port, route, payload=None, timeout=15):
         conn.close()
 
 
+def local_name(name):
+    return (
+        isinstance(name, str)
+        and 0 < len(name) <= 130
+        and name.isprintable()
+        and not any(part in name.casefold() for part in ("cloud", "remote"))
+        and not any(c.isspace() for c in name)
+    )
+
+
+def local_models():
+    tags = api(11434, "/api/tags", timeout=5).get("models", [])
+    if not isinstance(tags, list):
+        raise ValueError("Invalid local model catalog.")
+    return sorted(
+        {
+            m["name"]
+            for m in tags
+            if isinstance(m, dict)
+            and local_name(m.get("name"))
+            and not m.get("remote_host")
+            and not m.get("remote_model")
+        },
+        key=str.casefold,
+    )
+
+
 def local_model(model):
     model = model.strip()
-    if not model or any(x in model.casefold() for x in ("cloud", "remote")):
-        raise ValueError("Enter a local Ollama model name.")
-    tags = api(11434, "/api/tags").get("models", [])
-    if not any(
-        m.get("name") in (model, model + ":latest")
-        and not m.get("remote_host")
-        and not m.get("remote_model")
-        for m in tags
-    ):
+    if not local_name(model):
+        raise ValueError("Choose an installed local Ollama model using Models.")
+    if not set(local_models()).intersection({model, model + ":latest"}):
         raise ValueError("That model is not installed locally in Ollama.")
     return model
 

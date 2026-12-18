@@ -28,6 +28,9 @@ cl.exe /nologo /std:c++17 /EHsc /W4 /O2 /MT /FIbuild.h /DUNICODE /D_UNICODE setu
     Copy-Item -LiteralPath 'Setup.exe' -Destination $exe
     & $exe --smoke (Get-Command python).Source (Join-Path $work 'managed install')
     if ($LASTEXITCODE -ne 0) { throw 'Native setup smoke test failed.' }
+    $acceptance = Join-Path (Split-Path -Parent $PSScriptRoot) 'tests\managed_update_smoke.py'
+    & python -I $acceptance (Join-Path (Join-Path $work 'managed install') $id)
+    if ($LASTEXITCODE -ne 0) { throw 'Managed update smoke test failed.' }
 } finally {
     Pop-Location
     Remove-Item -LiteralPath $work -Recurse -Force

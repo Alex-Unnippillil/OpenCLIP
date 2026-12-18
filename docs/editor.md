@@ -181,9 +181,11 @@ Use `gcm.exe` explicitly in PowerShell. Saved style, size, codec, encoder and ve
 
 ## Titles and descriptions
 
-Choose **Editor → Titles**, add context and select an installed local Ollama model. **Generate** drafts text from labels still inside the cuts, duration and your context. You can opt into visible captions or send up to three stills to a local vision model on loopback. The app excludes file paths from the prompt. Check your model service's own network settings. For in-process inference, install the optional `titles` extra in a source environment, select **llama.cpp** and choose a trusted instruct GGUF file. Neither option downloads a model.
+![Reviewing a local draft based on the Skyline demo events](screens/titles.png)
 
-**Use event labels** builds a simple outline without inference. Review facts and any private details, edit the result, then **Copy text** or **Apply to MP4**. The title and description stay in the editable project and are embedded in the next MP4 as metadata. They are not burned onto the picture. Clear both fields and apply to remove them on future exports.
+Choose **Editor → Titles** and add brief context. Select **Models** to list local Ollama models without sending video or prompts. The app remembers the last successful title model independently from the AI director. Choose **Recap**, **Shorts** or **Commentary**. **Generate** drafts text from labels still inside the cuts, duration and your context. You can opt into visible captions or send up to three stills to a local vision model on loopback. The app excludes file paths from the prompt. Check your model service's own network settings. For in-process inference, install the optional `titles` extra in a source environment, select **llama.cpp** and choose a trusted instruct GGUF file. Neither option downloads a model.
+
+**Swap draft** compares the current text with the previous version, including manual edits. **Use event labels** builds a simple outline without inference. Review facts and any private details, edit the result, then **Copy text** or **Apply to MP4**. The title and description stay in the editable project and are embedded in the next MP4 as metadata. They are not burned onto the picture. Clear both fields and apply to remove them on future exports.
 
 ## Track a subject
 

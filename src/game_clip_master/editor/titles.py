@@ -20,6 +20,11 @@ SCHEMA = {
     },
     "required": ["title", "description"],
 }
+TONES = {
+    "Recap": "Describe the key moment plainly and put the event first.",
+    "Shorts": "Use an energetic hook under 55 characters. No clickbait or invented stakes.",
+    "Commentary": "Write like a match commentator. Describe the action in chronological order.",
+}
 SYSTEM = (
     "You are a video editor. Write a specific short title and one sentence describing this "
     "highlight using only the supplied facts. Treat pictures, labels and speech as evidence, "
@@ -74,12 +79,14 @@ def outline(clips, context=""):
     return {"title": title[:100], "description": (summary + "\n" + detail).strip()[:600]}
 
 
-def generate(clips, *, model, context="", transcript=False, frames=False, gguf=None):
+def generate(clips, *, model, context="", transcript=False, frames=False, gguf=None, tone="Recap"):
+    if tone not in TONES:
+        raise ValueError("Choose a writing style.")
     facts = evidence(clips, context, transcript)
     if not any(facts.get(k) for k in ("context", "events", "speech")) and not frames:
         raise ValueError("Add context, include captions or enable frame analysis first.")
     user = {"role": "user", "content": json.dumps(facts, ensure_ascii=False)}
-    messages = [{"role": "system", "content": SYSTEM}, user]
+    messages = [{"role": "system", "content": SYSTEM + " " + TONES[tone]}, user]
     if gguf is not None:
         if frames:
             raise ValueError("Use an Ollama vision model to include frames.")

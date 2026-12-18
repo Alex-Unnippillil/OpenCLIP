@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 
 from .. import cinema
 from ..editor.timeline import preview
+from .model_picker import ModelPicker
 from .widgets import box, button, choice, panel, row, text
 
 
@@ -175,14 +176,15 @@ class Director(QDialog):
         bar = row(detail)
         self.model = QLineEdit(self.app.values.get("ollama_vision", ""))
         self.model.setPlaceholderText("Local Ollama vision model")
-        self.model.setMaxLength(100)
+        self.model.setMaxLength(130)
         self.model.setToolTip("Use the installed vision model name from ollama list.")
         bar.addWidget(self.model, 1)
+        self.picker = ModelPicker(self, bar)
         self.ask = button(bar, "Suggest from frame", self.suggest, "compact", "bolt")
         self.ask.setToolTip("Send this shot’s middle frame and prompt to local Ollama")
         self.note = text(
             form,
-            "Only Suggest uses Ollama. Use cuts works offline with the original footage.",
+            "Models lists local Ollama models. Only Suggest sends a shot to Ollama.",
             "small",
             True,
         )
