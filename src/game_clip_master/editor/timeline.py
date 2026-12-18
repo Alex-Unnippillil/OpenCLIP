@@ -1,6 +1,7 @@
 """Non-destructive review of ordered local edits, independent of the GUI."""
 
 import subprocess
+from collections import deque
 from pathlib import Path
 
 from ..media import FFMPEG, LOCAL, local_path
@@ -12,6 +13,8 @@ class Timeline:
     def __init__(self, path):
         path = local_path(path).resolve()
         self.plan = load(path)
+        self.past = deque(maxlen=50)
+        self.future = deque(maxlen=50)
         for clip in self.clips:
             clip["source"] = str(local_path((path.parent / clip["source"]).resolve()))
 
@@ -19,14 +22,49 @@ class Timeline:
     def clips(self):
         return self.plan["clips"]
 
+    def record(self, index):
+        # Commands replace clips instead of mutating their dictionaries.
+        self.past.append((self.clips.copy(), index))
+        self.future.clear()
+
+    def restore(self, index, redo=False):
+        src, dst = (self.future, self.past) if redo else (self.past, self.future)
+        if not src:
+            return index
+        dst.append((self.clips.copy(), index))
+        self.plan["clips"], index = src.pop()
+        return index
+
+    def split(self, index, seconds, fps):
+        clip = self.clips[index]
+        if not clip["start"] + 1 / fps - 1e-7 <= seconds <= clip["end"] - 1 / fps + 1e-7:
+            raise ValueError("Move the playhead inside the cut, at least one frame from each end.")
+        left, right = clip | {"end": seconds}, clip | {"start": seconds}
+        for part in (left, right):
+            if "moment" in part and not part["start"] <= part["moment"] < part["end"]:
+                for key in ("moment", "score", "label"):
+                    part.pop(key, None)
+        self.record(index)
+        self.clips[index : index + 1] = [left, right]
+        return index + 1
+
+    def append(self, index, clip):
+        validate(self.plan | {"clips": [clip]})
+        self.record(index)
+        self.clips.append(clip.copy())
+        return len(self.clips) - 1
+
     def trim(self, index, start, end):
         updated = self.clips[index] | {"start": float(start), "end": float(end)}
         validate(self.plan | {"clips": [updated]})
-        self.clips[index] = updated
+        if updated != self.clips[index]:
+            self.record(index)
+            self.clips[index] = updated
 
     def move(self, index, step):
         destination = index + step
         if 0 <= destination < len(self.clips):
+            self.record(index)
             self.clips.insert(destination, self.clips.pop(index))
             return destination
         return index
@@ -34,15 +72,27 @@ class Timeline:
     def remove(self, index):
         if len(self.clips) == 1:
             raise ValueError("Keep at least one clip")
+        self.record(index)
         del self.clips[index]
 
-    def write(self, path, ratio, fps):
-        save(path, self.plan | {"aspect_ratio": ratio, "output_fps": int(fps)})
+    def write(self, path, ratio, fps, *, style=None, size=None):
+        plan = self.plan | {"aspect_ratio": ratio, "output_fps": int(fps)}
+        if style is not None:
+            plan["style"] = style
+        if size is not None:
+            plan["short_side"] = size
+        save(path, plan)
 
 
-def preview(clip, style="Auto"):
+def preview(clip, style="Auto", ratio=None):
     """Return a bounded PNG of the first visible frame, never launch the input."""
-    source = local_path(clip["source"])
+    from ..media import VIDEO
+    from .render import framing
+
+    source = local_path(local_path(clip["source"]).resolve(strict=True))
+    if source.suffix.lower() not in VIDEO or not source.is_file():
+        raise ValueError("Choose a local video.")
+    filters = framing(ratio or "16:9", 360 if ratio else 180)
     result = subprocess.run(
         [
             *FFMPEG,
@@ -56,8 +106,7 @@ def preview(clip, style="Auto"):
             "-frames:v",
             "1",
             "-vf",
-            "scale=320:180:force_original_aspect_ratio=decrease,pad=320:180:(ow-iw)/2:(oh-ih)/2"
-            + grade(style),
+            filters + ",setsar=1" + grade(style),
             "-c:v",
             "png",
             "-f",

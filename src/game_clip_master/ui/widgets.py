@@ -40,6 +40,7 @@ QPushButton#primary {background:#6be5cc;color:#0f2328;border-color:#6be5cc;}
 QPushButton#primary:hover {background:#96f6df;}
 QPushButton#record {background:#382331;color:#ffa6b0;border-color:#663546;}
 QPushButton#record:hover {background:#542e3b;}
+QPushButton#compact {padding:7px 9px;}
 QPushButton#ghost {background:transparent;border:1px solid transparent;color:#bec9dc;padding:6px 9px;}
 QPushButton#ghost:hover {background:#293043;}
 QPushButton#nav {text-align:left; padding:12px 12px; border-radius:9px;background:transparent;color:#aab5c9;border:0;}
@@ -58,7 +59,9 @@ QComboBox {padding-right:22px;}
 QComboBox::drop-down {border:none; width:20px;}
 QComboBox::down-arrow {image:none; width:0; height:0;}
 QComboBox QAbstractItemView { background:#1d2435;selection-background-color:#30514f; outline:none; padding:4px;}
-QListWidget::item {padding:9px;border-radius:5px;}
+QListWidget {padding:3px;}
+QListWidget::item:hover {background:#1c2c3a;}
+QListWidget::item {padding:8px 5px;border-radius:5px;}
 QListWidget::item:selected {background:#274749;}
 QScrollArea {background:transparent;border:0;}
 QScrollBar:vertical {background:transparent;width:9px;margin:2px;}

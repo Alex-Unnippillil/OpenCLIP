@@ -90,7 +90,7 @@ class Store:
     def library(self, archived=False):
         rows = self.db.execute(
             """
-          SELECT s.id, s.started_utc, s.source, e.label, e.path, e.start, e.end, e.id,
+          SELECT s.id, s.started_utc, s.source, e.label, e.path, e.start, e.end, e.id, e.time,
                  (SELECT path FROM exports WHERE project=s.id ORDER BY id DESC LIMIT 1)
           FROM events e JOIN sessions s ON e.session_id=s.id
           LEFT JOIN archived a ON a.session_id=s.id
@@ -107,11 +107,12 @@ class Store:
                 path=path,
                 duration=end - start,
                 event=event,
+                moment=moment,
                 latest=latest,
                 offset=0 if Path(path).parent == self.root / "sessions" / sid else start,
                 edl=self.root / "sessions" / sid / "highlights.edl.json",
             )
-            for sid, date, source, label, path, start, end, event, latest in rows
+            for sid, date, source, label, path, start, end, event, moment, latest in rows
         ]
 
     def archive(self, session_ids, archive=True):

@@ -154,7 +154,8 @@ class Window(QMainWindow):
             self.stack.addWidget(scroll)
             self.views[name] = scroll
             builder(layout)
-            layout.addStretch()
+            if name != "Editor":
+                layout.addStretch()
         self.show_page("Capture")
         self.describe()
 
@@ -163,7 +164,14 @@ class Window(QMainWindow):
         return self.pref.data
 
     def show_page(self, name):
+        if name != "Editor":
+            self.library.transport.pause()
+        else:
+            self.library.reload_thumbs.start()
         self.heading.setText(name)
+        if name == "Editor":
+            self.library.sequence.setVisible(self.height() >= 730 and bool(self.library.timeline))
+            self.library.transport.resize_frame()
         self.subtitle.setText(PAGES[name])
         for key, b in self.nav.items():
             b.setChecked(key == name)
@@ -277,6 +285,9 @@ class Window(QMainWindow):
         super().resizeEvent(event)
         if not hasattr(self, "capture_columns"):
             return
+        if hasattr(self.library, "sequence"):
+            self.library.sequence.setVisible(self.height() >= 730 and bool(self.library.timeline))
+            self.library.transport.resize_frame()
         # Actual minimums depend on platform fonts and Windows text scaling.
         # Stack panels when the available space cannot fit both in one row.
         group = self.capture_columns
@@ -723,6 +734,7 @@ class Window(QMainWindow):
         if self.task is not None:
             self.status.setText("Finish the current task first.")
             return
+        self.library.transport.pause()
         self.busy = name
         self.controls = Controls(lambda t, s, n: self.messages.put(("progress", (t, s, n))))
         self.status.setText(f"{name} starting…")
@@ -743,7 +755,7 @@ class Window(QMainWindow):
         self.arm.setText(" Disable auto capture" if self.busy == "Auto" else " Enable auto capture")
         self.record.setText(" Stop" if self.busy == "Manual" else " Record")
         self.finish_button.setVisible(
-            self.busy in ("Manual", "Auto", "Import", "Window check", "Search")
+            self.busy in ("Manual", "Auto", "Import", "Window check", "Search", "Export")
         )
         self.finish_button.setEnabled(True)
         if not self.busy:
@@ -764,10 +776,14 @@ class Window(QMainWindow):
             except Empty:
                 break
             if key == "progress":
-                seconds, _, events = value
+                seconds, total, events = value
                 if self.busy == "Manual":
                     self.elapsed.setText(clock(seconds))
-                if self.busy == "Search" and not self.controls.stop.is_set():
+                if self.busy == "Export" and not self.controls.stop.is_set():
+                    self.status.setText(
+                        f"Exporting MP4   ·   {min(99, round(100 * seconds / max(total, 0.001)))}%"
+                    )
+                elif self.busy == "Search" and not self.controls.stop.is_set():
                     self.status.setText(f"Ranking highlights   ·   {clock(seconds)} analyzed")
                 elif not self.controls.stop.is_set():
                     self.status.setText(f"{self.busy}   ·   {clock(seconds)}   ·   {events} events")

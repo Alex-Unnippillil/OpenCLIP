@@ -2,6 +2,8 @@
 
 import os
 import shutil
+import subprocess
+import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -10,17 +12,73 @@ from ..styles import grade
 from . import load
 
 
-def render(edl_path, output, short_side=1080, style="Auto"):
-    filters = grade(style)
+def framing(ratio, short_side):
+    long_side = short_side * 16 // 9
+    if ratio == "16:9":
+        size = f"{long_side}:{short_side}"
+        return f"scale={size}:force_original_aspect_ratio=decrease,pad={size}:(ow-iw)/2:(oh-ih)/2"
+    size = f"{short_side}:{long_side}"
+    return f"scale={size}:force_original_aspect_ratio=increase,crop={size}"
+
+
+def encode(args, controls, elapsed, total, log):
+    if controls is None:
+        run(args, 3600)
+        return
+    if controls.stop.is_set():
+        raise InterruptedError("Export cancelled")
+    # A progress file avoids blocking on a pipe while the encoder is busy.
+    deadline = time.monotonic() + 3600
+    with subprocess.Popen(
+        [*args[:-1], "-progress", str(log), args[-1]],
+        stderr=subprocess.PIPE,
+        text=True,
+        errors="replace",
+    ) as process:
+        try:
+            position = 0
+            while True:
+                if controls.stop.is_set():
+                    raise InterruptedError("Export cancelled")
+                if time.monotonic() > deadline:
+                    raise TimeoutError("Encoder timed out")
+                try:
+                    _, errors = process.communicate(timeout=0.25)
+                    if process.returncode:
+                        raise RuntimeError(errors[-1800:] or "Video encoding failed.")
+                    return
+                except subprocess.TimeoutExpired:
+                    if log.exists():
+                        with log.open(encoding="utf-8", errors="replace") as stream:
+                            stream.seek(position)
+                            for line in stream:
+                                key, _, value = line.strip().partition("=")
+                                if key == "out_time_us" and value.isdigit():
+                                    controls.report(elapsed + int(value) / 1e6, total, 0)
+                            position = stream.tell()
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.communicate()
+
+
+def render(edl_path, output, short_side=None, style=None, *, controls=None):
     edl_path = local_path(local_path(edl_path).resolve())
     output = local_path(local_path(output).resolve())
     edl = load(edl_path)
+    filters = grade(style if style is not None else edl.get("style", "Auto"))
+    if short_side is None:
+        short_side = edl.get("short_side", 1080)
+    expected = sum(c["end"] - c["start"] for c in edl["clips"])
+    elapsed = 0.0
     if output.suffix.lower() != ".mp4" or output.exists():
         raise ValueError("Supply a new .mp4 output path")
     if short_side % 18 or not 18 <= short_side <= 2160:
         raise ValueError("Short side must be a multiple of 18 between 18 and 2160")
     sources = {}
     for clip in edl["clips"]:
+        if controls and controls.stop.is_set():
+            raise InterruptedError("Export cancelled")
         source = edl_path.parent / clip["source"]
         if source not in sources:
             sources[source] = probe(source)
@@ -28,13 +86,7 @@ def render(edl_path, output, short_side=1080, style="Auto"):
             raise ValueError(f"End exceeds video duration for {source}")
     audio = any(m.audio for m in sources.values())
     fps = int(edl["output_fps"])
-    long_side = short_side * 16 // 9
-    if edl["aspect_ratio"] == "16:9":
-        size = f"{long_side}:{short_side}"
-        fit = f"scale={size}:force_original_aspect_ratio=decrease,pad={size}:(ow-iw)/2:(oh-ih)/2"
-    else:
-        size = f"{short_side}:{long_side}"
-        fit = f"scale={size}:force_original_aspect_ratio=increase,crop={size}"
+    fit = framing(edl["aspect_ratio"], short_side)
     output.parent.mkdir(exist_ok=True, parents=True)
     with TemporaryDirectory(dir=output.parent) as work:
         folder = Path(work)
@@ -75,12 +127,21 @@ def render(edl_path, output, short_side=1080, style="Auto"):
                     "-c:a",
                     "pcm_s16le",
                 ]
-            run([*args, "-t", str(length), str(part)], 3600)
+            encode(
+                [*args, "-t", str(length), str(part)],
+                controls,
+                elapsed,
+                expected,
+                folder / f"part-{i}.log",
+            )
+            elapsed += length
+            if controls:
+                controls.report(elapsed, expected, i + 1)
             names.append(f"file '{part.name}'\n")
         manifest = folder / "parts.txt"
         manifest.write_text("".join(names), encoding="ascii")
         completed = folder / "finished.mp4"
-        run(
+        encode(
             [
                 *FFMPEG,
                 "-f",
@@ -97,10 +158,14 @@ def render(edl_path, output, short_side=1080, style="Auto"):
                 "+faststart",
                 str(completed),
             ],
-            3600,
+            controls,
+            0,
+            expected,
+            folder / "finish.log",
         )
         result = probe(completed)
-        expected = sum(c["end"] - c["start"] for c in edl["clips"])
+        if controls and controls.stop.is_set():
+            raise InterruptedError("Export cancelled")
         if abs(result.duration - expected) > len(edl["clips"]) / fps + 0.05:
             raise RuntimeError("Rendered duration differs from the edit list")
         # Publish only a complete export, without a race that could overwrite a file.

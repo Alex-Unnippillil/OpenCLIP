@@ -19,6 +19,7 @@ gcm = "game_clip_master.cli:main"
 [project.optional-dependencies]
 desktop = [
   "PySide6-Essentials>=6.8,<7",
+  "PySide6-Addons>=6.8,<7",
   "psutil>=6,<8",
   "winrt-runtime>=4,<5; sys_platform == 'win32'",
   "winrt-Windows.Media.Ocr; sys_platform == 'win32'",

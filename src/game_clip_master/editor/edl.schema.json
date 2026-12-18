@@ -68,6 +68,26 @@
           }
         }
       }
+    },
+    "style": {
+      "enum": [
+        "Auto",
+        "Exciting",
+        "Funny",
+        "Anime",
+        "Surreal",
+        "Dreamy",
+        "Retro",
+        "Geek"
+      ]
+    },
+    "short_side": {
+      "enum": [
+        720,
+        1080,
+        1440,
+        2160
+      ]
     }
   }
 }
