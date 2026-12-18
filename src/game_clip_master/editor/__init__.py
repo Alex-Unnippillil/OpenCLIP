@@ -20,6 +20,8 @@ def validate(edl):
         start, end = clip["start"], clip["end"]
         if not (math.isfinite(start) and math.isfinite(end) and start < end):
             raise ValueError(f"Invalid time range for clip {index}")
+        if not all(math.isfinite(clip.get(k, 0)) for k in ("moment", "score")):
+            raise ValueError("Event times and scores must be finite")
         local_path(clip["source"])
     return edl
 

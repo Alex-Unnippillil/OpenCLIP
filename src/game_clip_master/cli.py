@@ -62,6 +62,18 @@ def parser():
     edit.add_argument("output", type=Path)
     edit.add_argument("--short-side", type=int, default=1080)
     edit.add_argument("--style", choices=STYLES, default="Auto")
+    legion = commands.add_parser("import-legion", help="Import local videoInfo.json events")
+    legion.add_argument("metadata", type=Path)
+    legion.add_argument("folder", type=Path)
+    legion.add_argument("--unit", choices=("ms", "s"), required=True)
+    legion.add_argument("--seconds", type=float, default=10)
+    reel = commands.add_parser("highlights", help="Rank, deduplicate and sequence local highlights")
+    reel.add_argument("source", type=Path)
+    reel.add_argument("--engine", choices=("activity", *VISION), default="activity")
+    reel.add_argument("--query", default="")
+    reel.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
+    reel.add_argument("--count", type=int, default=5)
+    reel.add_argument("--seconds", type=float, default=8)
     file = commands.add_parser("scan-file", help="Score an existing recording and write an EDL")
     file.add_argument("source", type=Path)
     file.add_argument("--audio", action="store_true", help="Use synchronized RMS audio energy")
@@ -74,7 +86,20 @@ def parser():
     live.add_argument("--duration", type=float, help="Stop automatically after this many seconds")
     live.add_argument("--audio-device", type=int, help="Optional explicit sounddevice input index")
     live.add_argument("--hotkey", action="store_true", help="Ctrl+Alt+F8 marks the current moment")
-    for sub in (file, live, edit, desktop, history, models, provision, export, health, games):
+    for sub in (
+        legion,
+        reel,
+        file,
+        live,
+        edit,
+        desktop,
+        history,
+        models,
+        provision,
+        export,
+        health,
+        games,
+    ):
         sub.add_argument("--home", type=Path, default=HOME, help="Session and database directory")
     for sub in (file, live):
         sub.add_argument("--vision", choices=["motion", *VISION, "openvino"], default="motion")
@@ -126,6 +151,30 @@ def parser():
 
 
 def execute(args, controls=None):
+    if args.command == "import-legion":
+        from .moments import import_events
+
+        return import_events(
+            args.metadata,
+            args.folder,
+            args.home,
+            unit=args.unit,
+            seconds=args.seconds,
+            controls=controls,
+        )
+    if args.command == "highlights":
+        from .moments import highlights
+
+        return highlights(
+            args.source,
+            args.home,
+            engine=args.engine,
+            query=args.query,
+            device=args.device,
+            count=args.count,
+            seconds=args.seconds,
+            controls=controls,
+        )
     if args.command == "games":
         from .games import GAMES
         from .workbench import Preferences

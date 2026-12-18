@@ -42,6 +42,7 @@ from ..workbench import (
     watch,
 )
 from .art import MINT, Hero, StyleTile, icon
+from .imports import VIDEOS, find_highlights, legion_dialog
 from .library import Library
 from .widgets import CSS, box, button, check, choice, glyph, page, panel, row, text
 
@@ -587,19 +588,29 @@ class Window(QMainWindow):
 
     def import_file(self):
         path, _ = QFileDialog.getOpenFileName(
-            self, "Import local video", "", "Video (*.mkv *.mp4 *.mov *.webm *.avi *.m4v *.ts)"
+            self,
+            "Import recording or Legion metadata",
+            "",
+            "Recordings and events (*.mp4 *.mkv *.mov *.webm *.avi *.m4v *.ts *.json);;"
+            + VIDEOS
+            + ";;Legion events (*.json)",
         )
         if not path:
             return
         dialog = QDialog(self)
+        if Path(path).suffix.lower() == ".json":
+            legion_dialog(self, path)
+            return
         dialog.setWindowTitle("Import video")
         form = box(dialog, pad=20, gap=12)
-        text(form, Path(path).name, "headline")
-        text(form, "Edit the full source, or find the selected game’s events in it.", "sub", True)
+        dialog.setFixedWidth(480)
+        text(form, Path(path).name, "headline", True)
+        text(form, "Edit the recording, rank moments or scan for game events.", "sub", True)
         mode = choice(
             form,
             {
                 "full": "Edit full recording",
+                "rank": "Find highlights · activity or AI search",
                 "motion": "Look for motion",
                 **{k: g.name for k, g in GAMES.items()},
             },
@@ -608,13 +619,18 @@ class Window(QMainWindow):
         marks = QLineEdit()
         marks.setPlaceholderText("Optional marks in seconds, e.g. 15, 56.5")
         marks.setEnabled(False)
-        mode.currentIndexChanged.connect(lambda: marks.setEnabled(mode.currentData() != "full"))
+        mode.currentIndexChanged.connect(
+            lambda: marks.setEnabled(mode.currentData() not in ("rank", "full"))
+        )
         form.addWidget(marks)
         bar = row(form)
         bar.addStretch()
         button(bar, "Cancel", dialog.reject)
         button(bar, "Import", dialog.accept, "primary")
         if dialog.exec():
+            if mode.currentData() == "rank":
+                find_highlights(self, path)
+                return
             try:
                 times = (
                     ()
@@ -726,7 +742,9 @@ class Window(QMainWindow):
         self.arm.setEnabled(self.busy in ("", "Auto"))
         self.arm.setText(" Disable auto capture" if self.busy == "Auto" else " Enable auto capture")
         self.record.setText(" Stop" if self.busy == "Manual" else " Record")
-        self.finish_button.setVisible(self.busy in ("Manual", "Auto", "Import", "Window check"))
+        self.finish_button.setVisible(
+            self.busy in ("Manual", "Auto", "Import", "Window check", "Search")
+        )
         self.finish_button.setEnabled(True)
         if not self.busy:
             self.state.setText("STANDBY")
@@ -749,7 +767,9 @@ class Window(QMainWindow):
                 seconds, _, events = value
                 if self.busy == "Manual":
                     self.elapsed.setText(clock(seconds))
-                if not self.controls.stop.is_set():
+                if self.busy == "Search" and not self.controls.stop.is_set():
+                    self.status.setText(f"Ranking highlights   ·   {clock(seconds)} analyzed")
+                elif not self.controls.stop.is_set():
                     self.status.setText(f"{self.busy}   ·   {clock(seconds)}   ·   {events} events")
             elif key == "saved":
                 if value["events"]:

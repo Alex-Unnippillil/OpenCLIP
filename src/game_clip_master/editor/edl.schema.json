@@ -51,6 +51,20 @@
           "end": {
             "type": "number",
             "exclusiveMinimum": 0
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "moment": {
+            "type": "number",
+            "minimum": 0
+          },
+          "score": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
           }
         }
       }

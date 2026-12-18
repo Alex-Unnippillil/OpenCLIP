@@ -323,7 +323,7 @@ class Library:
         for n, clip in enumerate(self.timeline.clips):
             total += clip["end"] - clip["start"]
             self.list.addItem(
-                f"{n + 1:02}    {Path(clip['source']).name}\n         {clip['start']:.2f} – {clip['end']:.2f} s"
+                f"{n + 1:02}    {clip.get('label') or Path(clip['source']).name}\n         {clip['start']:.2f} – {clip['end']:.2f} s"
             )
         count = self.list.count()
         self.total.setText(f"{count} clip{'s' if count != 1 else ''}   /   {total:.2f} seconds")

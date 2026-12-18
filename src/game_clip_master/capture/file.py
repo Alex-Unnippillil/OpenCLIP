@@ -9,16 +9,23 @@ from . import Frame
 class VideoFile:
     """Decode only the sampling cadence. Audio blocks share the same start and time base."""
 
-    def __init__(self, path, fps=4, audio=False, waveform=False):
+    def __init__(self, path, fps=4, audio=False, waveform=False, *, max_width=None):
         self.media = probe(path)
         if not 2 <= fps <= 10:
             raise ValueError("Sampling must be 2–10 FPS")
+        self.width, self.height = self.media.width, self.media.height
+        if max_width and self.width > max_width:
+            self.height = max(1, round(self.height * max_width / self.width))
+            self.width = max_width
         self.fps = fps
         self.audio = audio and self.media.audio
         self.waveform = waveform
 
     def frames(self):
         m = self.media
+        filters = f"fps={self.fps}:start_time=0:round=up"
+        if self.width != m.width:
+            filters += f",scale={self.width}:{self.height}:flags=fast_bilinear"
         with ExitStack() as stack:
             video = stack.enter_context(
                 decoded(
@@ -30,7 +37,7 @@ class VideoFile:
                         "-map",
                         "0:v:0",
                         "-vf",
-                        f"fps={self.fps}:start_time=0:round=up",
+                        filters,
                         "-pix_fmt",
                         "rgb24",
                         "-f",
@@ -60,7 +67,7 @@ class VideoFile:
                         ]
                     )
                 )
-            size = m.width * m.height * 3
+            size = self.width * self.height * 3
             i = 0
             history = np.empty(0, dtype=np.float32)
             while raw := video.read(size):
@@ -79,7 +86,7 @@ class VideoFile:
                 if i / self.fps < m.duration:
                     yield Frame(
                         i / self.fps,
-                        np.frombuffer(raw, np.uint8).reshape(m.height, m.width, 3),
+                        np.frombuffer(raw, np.uint8).reshape(self.height, self.width, 3),
                         energy,
                         wave,
                     )
