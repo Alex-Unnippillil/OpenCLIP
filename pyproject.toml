@@ -19,6 +19,7 @@ gcm = "game_clip_master.cli:main"
 [project.optional-dependencies]
 titles = ["llama-cpp-python>=0.3.16,<0.4"]
 desktop = [
+  "opencv-python-headless>=4.10,<5",
   "PySide6-Essentials>=6.8,<7",
   "PySide6-Addons>=6.8,<7",
   "psutil>=6,<8",

@@ -79,6 +79,16 @@
               }
             }
           },
+          "track": {
+            "type": "array", "minItems": 1, "maxItems": 96,
+            "items": {
+              "type": "array", "minItems": 2, "maxItems": 2,
+              "prefixItems": [
+                {"type": "number", "minimum": 0},
+                {"type": "number", "minimum": 0, "maximum": 1}
+              ]
+            }
+          },
           "direction": {
             "type": "string",
             "minLength": 1,
@@ -105,7 +115,7 @@
     "include_captions": {"type": "boolean"},
     "video_codec": {"enum": ["h264", "hevc", "av1"]},
     "encode_on": {"enum": ["auto", "cpu", "nvenc"]},
-    "portrait_fit": {"enum": ["crop", "fit"]},
+    "portrait_fit": {"enum": ["crop", "fit", "track"]},
     "short_side": {
       "enum": [
         720,

@@ -181,3 +181,9 @@ Use `gcm.exe` explicitly in PowerShell. Saved style, size, codec, encoder and ve
 Choose **Editor → Titles**, add context and select an installed local Ollama model. **Generate** drafts text from labels still inside the cuts, duration and your context. You can opt into visible captions or send up to three stills to a local vision model on loopback. The app excludes file paths from the prompt. Check your model service's own network settings. For in-process inference, install the optional `titles` extra in a source environment, select **llama.cpp** and choose a trusted instruct GGUF file. Neither option downloads a model.
 
 **Use event labels** builds a simple outline without inference. Review facts and any private details, edit the result, then **Copy text** or **Apply to MP4**. The title and description stay in the editable project and are embedded in the next MP4 as metadata. They are not burned onto the picture. Clear both fields and apply to remove them on future exports.
+
+## Track a subject
+
+Select a cut up to three minutes long. Choose **Track**, click a distinctive feature on the subject at the in point, then **Analyze → Apply 9:16**. The app follows the feature with local OpenCV optical flow and template matching at ten samples per second. It smooths horizontal motion and holds the last position on uncertain samples. You can review the hold count before applying. No model weights are required.
+
+Scrub while paused to check the moving crop. Playback shows the original source. Check the encoded result with **Play export**. Trims and splits keep source-time keyframes. Re-track after scene changes or occlusions. Undo restores the cut's previous keyframes. **MP4 settings → Follow tracked subjects** applies across the sequence and centers untracked cuts. Choose **Full frame** if critical HUD elements fall outside the crop.

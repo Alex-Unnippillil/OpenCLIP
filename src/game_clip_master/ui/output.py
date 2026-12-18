@@ -66,6 +66,8 @@ class OutputSettings(QDialog):
                 if ratio == "16:9"
                 else "Keep the entire game and HUD visible above a soft background."
                 if self.portrait.currentData() == "fit"
+                else "Use Track on each cut to choose a subject. Untracked cuts use the center."
+                if self.portrait.currentData() == "track"
                 else "Fill the vertical frame. The sides of a wide recording are cropped."
             )
 

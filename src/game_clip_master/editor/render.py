@@ -11,11 +11,12 @@ from tempfile import TemporaryDirectory
 from ..media import FFMPEG, LOCAL, local_path, probe, run
 from ..styles import grade
 from . import load
+from .camera import pan
 from .captions import sequence, write_subtitles
 from .encoding import PORTRAIT, frame_size, select_encoder
 
 
-def framing(ratio, short_side, portrait="crop"):
+def framing(ratio, short_side, portrait="crop", clip=None, *, still=False):
     if portrait not in PORTRAIT:
         raise ValueError("Invalid portrait framing")
     long_side = short_side * 16 // 9
@@ -32,7 +33,10 @@ def framing(ratio, short_side, portrait="crop"):
             f"[front]scale={size}:force_original_aspect_ratio=decrease:force_divisible_by=2,"
             "setsar=1[game];[blur][game]overlay=(W-w)/2:(H-h)/2:shortest=1"
         )
-    return f"scale={size}:force_original_aspect_ratio=increase,crop={size}"
+    crop = f"scale={size}:force_original_aspect_ratio=increase,crop={size}"
+    if portrait == "track" and clip and clip.get("track"):
+        return f"setpts=PTS-STARTPTS,{crop}:x='(iw-ow)*({pan(clip, still)})'"
+    return crop
 
 
 def frame_counts(clips, fps):
@@ -129,7 +133,6 @@ def render(
     codec = edl.get("video_codec", "h264") if codec is None else codec
     device = edl.get("encode_on", "auto") if device is None else device
     portrait = edl.get("portrait_fit", "crop") if portrait is None else portrait
-    fit = framing(edl["aspect_ratio"], short_side, portrait)
     size = frame_size(edl["aspect_ratio"], short_side)
     encoder = select_encoder(codec, device, size, fps)
     if on_encoder:
@@ -139,6 +142,7 @@ def render(
         folder = Path(work)
         names = []
         for i, clip in enumerate(edl["clips"]):
+            fit = framing(edl["aspect_ratio"], short_side, portrait, clip)
             source = sources[edl_path.parent / clip["source"]]
             length = counts[i] / fps
             part = folder / f"part-{i}.mkv"

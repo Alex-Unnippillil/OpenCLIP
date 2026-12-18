@@ -282,8 +282,9 @@ class Library:
         self.captions_button = button(bar, "Captions", self.captions, "compact")
         self.captions_button.setToolTip("Edit timed text or save SRT and ASS subtitles")
         self.director_button = button(bar, "AI director", self.director, "compact", "brand")
-        self.edit_tools = bar
         self.title_button = button(bar, "Titles", self.titles, "compact")
+        self.track_button = button(bar, "Track", self.track, "compact")
+        self.track_button.setToolTip("Follow a subject in this cut for a vertical video")
         self.title_button.setToolTip("Draft a highlight title and description with a local model")
         area = row(layout, 12)
         self.columns = area
@@ -407,6 +408,7 @@ class Library:
             self.captions_button,
             self.director_button,
             self.title_button,
+            self.track_button,
             self.transport.play,
             self.transport.sound,
             self.format_button,
@@ -426,6 +428,32 @@ class Library:
         i = self.list.currentRow()
         if self.timeline and 0 <= i < len(self.timeline.clips):
             return self.timeline.clips[i]
+
+    def track(self):
+        from .tracking import TrackDialog
+
+        if clip := self.current():
+            self.transport.pause()
+            dialog = TrackDialog(self)
+            if dialog.exec():
+                i = self.list.currentRow()
+                updated = clip.copy()
+                if dialog.points:
+                    updated["track"] = dialog.points
+                    self.timeline.plan["portrait_fit"] = "track"
+                    self.ratio.setCurrentText("9:16")
+                else:
+                    updated.pop("track", None)
+                if updated != clip:
+                    self.timeline.record(i)
+                    self.timeline.clips[i] = updated
+                self.rebuild(i)
+                self.app.status.setText(
+                    "Scrub to check the crop. Playback shows the original source."
+                    if dialog.points
+                    else "Tracking removed from this cut."
+                )
+            dialog.deleteLater()
 
     def titles(self):
         from .titles import TitleDialog
@@ -645,6 +673,8 @@ class Library:
                 f"{n:02}   {name[:22] + ('…' if len(name) > 22 else '')}\n        {length:.2f} s"
             )
             item.setToolTip(f"{name}\n{clip['source']}\n{clip['start']:.3f} – {clip['end']:.3f} s")
+            if clip.get("track"):
+                item.setText(item.text() + "   ·   Tracked")
             self.list.addItem(item)
         count = self.list.count()
         self.total.setText(f"{count} cut{'s' if count != 1 else ''}    /    {total:.2f} seconds")

@@ -115,7 +115,7 @@ def preview(clip, style="Auto", ratio=None, portrait="crop"):
     source = local_path(local_path(clip["source"]).resolve(strict=True))
     if source.suffix.lower() not in VIDEO or not source.is_file():
         raise ValueError("Choose a local video.")
-    filters = framing(ratio or "16:9", 360 if ratio else 180, portrait)
+    filters = framing(ratio or "16:9", 360 if ratio else 180, portrait, clip, still=True)
     result = subprocess.run(
         [
             *FFMPEG,

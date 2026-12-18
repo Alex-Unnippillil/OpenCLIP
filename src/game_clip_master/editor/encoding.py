@@ -7,7 +7,11 @@ from ..media import FFMPEG, run
 
 CODECS = {"h264": "H.264", "hevc": "H.265", "av1": "AV1"}
 DEVICES = {"auto": "Auto", "nvenc": "NVENC", "cpu": "CPU"}
-PORTRAIT = {"crop": "Center crop", "fit": "Full frame with blurred background"}
+PORTRAIT = {
+    "crop": "Center crop",
+    "fit": "Full frame with blurred background",
+    "track": "Follow tracked subjects",
+}
 
 
 def frame_size(ratio, short):

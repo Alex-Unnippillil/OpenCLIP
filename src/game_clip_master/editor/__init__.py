@@ -7,6 +7,7 @@ from importlib.resources import files
 from jsonschema import Draft202012Validator
 
 from ..media import local_path
+from .camera import validate_track
 
 SCHEMA = json.loads(files(__package__).joinpath("edl.schema.json").read_text(encoding="utf-8"))
 VALIDATOR = Draft202012Validator(SCHEMA)
@@ -28,6 +29,7 @@ def validate(edl):
                 raise ValueError(f"Captions on cut {index + 1} must be ordered and not overlap.")
             previous = line["end"]
         local_path(clip["source"])
+        validate_track(clip.get("track", []))
     return edl
 
 
