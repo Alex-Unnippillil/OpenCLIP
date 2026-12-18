@@ -187,3 +187,11 @@ Choose **Editor → Titles**, add context and select an installed local Ollama m
 Select a cut up to three minutes long. Choose **Track**, click a distinctive feature on the subject at the in point, then **Analyze → Apply 9:16**. The app follows the feature with local OpenCV optical flow and template matching at ten samples per second. It smooths horizontal motion and holds the last position on uncertain samples. You can review the hold count before applying. No model weights are required.
 
 Scrub while paused to check the moving crop. Playback shows the original source. Check the encoded result with **Play export**. Trims and splits keep source-time keyframes. Re-track after scene changes or occlusions. Undo restores the cut's previous keyframes. **MP4 settings → Follow tracked subjects** applies across the sequence and centers untracked cuts. Choose **Full frame** if critical HUD elements fall outside the crop.
+
+## Audio mixer
+
+Open **Editor → Audio**. Choose the recorded game stream, then optionally a separate microphone stream such as a second OBS audio track. The same track numbers apply to all recordings. They follow trims, cuts and reordering. A silent source gets silence. A missing numbered track on a recording with audio stops export so you can correct the selection. If the main stream already contains your mic, adding it again can cause echo.
+
+Add a local WAV, MP3, M4A, AAC, FLAC, OGG or Opus file for music and another for narration. Start times are seconds from the beginning of the assembled video. Set levels from 0% (mute) to 200%, optionally loop music and lower the background under speech. Ducking uses the mic and voiceover signals. **Isolate speech** uses FFmpeg's center-channel dialogue enhancement, speech-band filters and noise reduction. It targets mic and voiceover or, if neither is active, the main game signal. Centered music and effects can remain. Select a clean mic stream and mute the game for exact separation.
+
+**Preview mix** plays up to ten seconds of the assembled mix through the same export filters. **Apply mix** saves those settings for the next export. The editable project references external files by local path. Keep them available and review the mix when opening another project. The MP4 contains a single stereo AAC mix or no audio if all lanes are muted. Editor transport plays the source.

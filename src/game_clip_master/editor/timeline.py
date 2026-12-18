@@ -7,12 +7,15 @@ from pathlib import Path
 from ..media import FFMPEG, LOCAL, local_path
 from ..styles import grade
 from . import load, save, validate
+from .mixer import resolve_mix
 
 
 class Timeline:
     def __init__(self, path):
         path = local_path(path).resolve()
         self.plan = load(path)
+        if "mix" in self.plan:
+            self.plan["mix"] = resolve_mix(self.plan["mix"], path.parent)
         self.past = deque(maxlen=50)
         self.future = deque(maxlen=50)
         for clip in self.clips:

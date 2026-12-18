@@ -113,6 +113,20 @@ def test_desktop_seek_trim_split_undo_and_persist(tmp_path, sample, monkeypatch)
                 for i in range(page.widget().layout().count())
             ],
         )
+        # Simulate wider native Windows buttons, independent of the host font.
+        for tool in (
+            lib.find_button,
+            lib.captions_button,
+            lib.director_button,
+            lib.title_button,
+            lib.track_button,
+            lib.audio_button,
+        ):
+            tool.setMinimumWidth(153)
+        QTest.qWait(40)
+        lib.fit_editor(window.stack.width() - 28)
+        QTest.qWait(60)
+        assert page.horizontalScrollBar().maximum() == 0
         lib.columns.itemAt(0).widget().setMinimumWidth(545)
         window.resize(987, 650)
         QTest.qWait(70)

@@ -8,6 +8,7 @@ from jsonschema import Draft202012Validator
 
 from ..media import local_path
 from .camera import validate_track
+from .mixer import validate_mix
 
 SCHEMA = json.loads(files(__package__).joinpath("edl.schema.json").read_text(encoding="utf-8"))
 VALIDATOR = Draft202012Validator(SCHEMA)
@@ -17,6 +18,8 @@ def validate(edl):
     error = next(VALIDATOR.iter_errors(edl), None)
     if error:
         raise ValueError(f"{error.json_path}: {error.message}")
+    if "mix" in edl:
+        validate_mix(edl["mix"])
     for index, clip in enumerate(edl["clips"]):
         start, end = clip["start"], clip["end"]
         if not (math.isfinite(start) and math.isfinite(end) and start < end):

@@ -14,6 +14,7 @@ from . import load
 from .camera import pan
 from .captions import sequence, write_subtitles
 from .encoding import PORTRAIT, frame_size, select_encoder
+from .mixer import mix_audio, resolve_mix, source_tracks
 
 
 def framing(ratio, short_side, portrait="crop", clip=None, *, still=False):
@@ -126,10 +127,18 @@ def render(
             sources[source] = probe(source)
         if clip["end"] > sources[source].duration + 0.001:
             raise ValueError(f"End exceeds video duration for {source}")
+    mix = resolve_mix(edl.get("mix", {}), edl_path.parent)
     audio = any(m.audio for m in sources.values())
+    if mix:
+        audio = any(mix.get(lane, {}).get("volume", 0) for lane in ("music", "voice")) or (
+            audio and any(mix.get(lane, {}).get("volume", 0) for lane in ("game", "mic"))
+        )
     fps = int(edl["output_fps"])
     counts = list(frame_counts(edl["clips"], fps))
     expected = sum(counts) / fps
+    inputs, maps, sub_index = [], ["-map", "0:v:0", "-map", "0:a:0?"], 1
+    if mix and audio:
+        inputs, maps, sub_index = mix_audio(mix, expected)
     codec = edl.get("video_codec", "h264") if codec is None else codec
     device = edl.get("encode_on", "auto") if device is None else device
     portrait = edl.get("portrait_fit", "crop") if portrait is None else portrait
@@ -158,7 +167,8 @@ def render(
                 "-i",
                 str(source.path),
             ]
-            if audio and not source.audio:
+            audio_maps = source_tracks(mix, source) if audio else []
+            if "1:a:0" in audio_maps:
                 args += ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]
             args += [
                 "-map",
@@ -169,8 +179,7 @@ def render(
             ]
             if audio:
                 args += [
-                    "-map",
-                    "0:a:0" if source.audio else "1:a:0",
+                    *audio_maps,
                     "-af",
                     "apad",
                     "-ac",
@@ -199,17 +208,10 @@ def render(
         if edl.get("include_captions", True) and any(sequence(edl["clips"])):
             track = folder / "captions.srt"
             write_subtitles(edl["clips"], track)
+            inputs.extend(["-f", "srt", "-i", str(track)])
             subtitles = [
-                "-f",
-                "srt",
-                "-i",
-                str(track),
                 "-map",
-                "0:v:0",
-                "-map",
-                "0:a:0?",
-                "-map",
-                "1:s:0",
+                f"{sub_index}:s:0",
                 "-c:s",
                 "mov_text",
                 "-metadata:s:s:0",
@@ -226,6 +228,8 @@ def render(
                 "1",
                 "-i",
                 str(manifest),
+                *inputs,
+                *maps,
                 *subtitles,
                 "-c:v",
                 "copy",

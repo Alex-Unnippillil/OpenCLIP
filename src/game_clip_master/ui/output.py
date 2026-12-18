@@ -45,7 +45,8 @@ class OutputSettings(QDialog):
         def update():
             ratio = self.ratio.currentText()
             width, height = frame_size(ratio, size)
-            self.summary.setText(f"{width} × {height}    ·    {fps} fps    ·    Audio from source")
+            audio = "Custom audio mix" if "mix" in plan else "Audio from source"
+            self.summary.setText(f"{width} × {height}    ·    {fps} fps    ·    {audio}")
             self.help.setText(
                 {
                     "h264": "Best starting point for sharing and broad playback support.",

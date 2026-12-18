@@ -40,6 +40,7 @@ class Media:
     audio: bool
     codec: str = ""
     frames: int | None = None
+    audio_count: int = 0
 
 
 def run(args, timeout=600):
@@ -84,6 +85,7 @@ def probe(source: Path) -> Media:
         any(s["codec_type"] == "audio" for s in streams),
         video.get("codec_name", ""),
         int(video["nb_frames"]) if str(video.get("nb_frames")).isdigit() else None,
+        sum(s["codec_type"] == "audio" for s in streams),
     )
 
 

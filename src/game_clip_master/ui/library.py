@@ -276,13 +276,17 @@ class Library:
         self.undo_button.setAccessibleName("Undo")
         self.redo_button.setAccessibleName("Redo")
         bar.addStretch()
-        bar = row(self.toolbar, 7)
+        self.tool_groups = row(self.toolbar, 7)
+        bar = row(self.tool_groups, 7)
         self.find_button = button(bar, "Find highlights", self.search_source, "compact", "bolt")
         self.find_button.setToolTip("Rank the entire recording behind this cut as a new edit")
         self.captions_button = button(bar, "Captions", self.captions, "compact")
         self.captions_button.setToolTip("Edit timed text or save SRT and ASS subtitles")
         self.director_button = button(bar, "AI director", self.director, "compact", "brand")
+        bar = row(self.tool_groups, 7)
         self.title_button = button(bar, "Titles", self.titles, "compact")
+        self.audio_button = button(bar, "Audio", self.audio, "compact")
+        self.audio_button.setToolTip("Mix game, microphone, music and voiceover tracks")
         self.track_button = button(bar, "Track", self.track, "compact")
         self.track_button.setToolTip("Follow a subject in this cut for a vertical video")
         self.title_button.setToolTip("Draft a highlight title and description with a local model")
@@ -387,16 +391,21 @@ class Library:
 
     def fit_editor(self, width):
         direction = QBoxLayout.Direction
-        for group in (self.toolbar, self.columns, self.export_options, self.export_row):
+        for group in (
+            self.tool_groups,
+            self.toolbar,
+            self.columns,
+            self.export_options,
+            self.export_row,
+        ):
+            group.invalidate()
             required = sum(group.itemAt(i).minimumSize().width() for i in range(group.count()))
-            group.setDirection(
-                direction.TopToBottom
-                if required
-                + group.spacing()
-                + (30 if group in (self.export_options, self.export_row) else 0)
-                > width
-                else direction.LeftToRight
-            )
+            reserve = 0 if group is self.columns else 30
+            wrap = required + group.spacing() + reserve > width
+            # A hidden Qt page can report compact measurements before Windows polishes its controls.
+            if group is self.tool_groups and width < 850:
+                wrap = True
+            group.setDirection(direction.TopToBottom if wrap else direction.LeftToRight)
         self.sequence.setVisible(self.app.height() >= 730 and bool(self.timeline))
         self.transport.resize_frame()
 
@@ -409,6 +418,7 @@ class Library:
             self.director_button,
             self.title_button,
             self.track_button,
+            self.audio_button,
             self.transport.play,
             self.transport.sound,
             self.format_button,
@@ -428,6 +438,19 @@ class Library:
         i = self.list.currentRow()
         if self.timeline and 0 <= i < len(self.timeline.clips):
             return self.timeline.clips[i]
+
+    def audio(self):
+        from .audio import Mixer
+
+        if self.current():
+            self.transport.pause()
+            dialog = Mixer(self)
+            if dialog.exec():
+                self.timeline.plan["mix"] = dialog.mix
+                self.reviewed_mix = True
+                self.schedule_draft()
+                self.app.status.setText("Audio mix saved for export. Use Audio to preview it.")
+            dialog.deleteLater()
 
     def track(self):
         from .tracking import TrackDialog
@@ -641,6 +664,7 @@ class Library:
             self.draft = None
             self.transport.close()
             self.timeline = plan
+            self.reviewed_mix = False
             self.format_label()
             self.ratio.blockSignals(True)
             self.ratio.setCurrentText(plan.plan["aspect_ratio"])
@@ -835,6 +859,13 @@ class Library:
         if not self.timeline:
             self.app.status.setText("Open a clip before exporting.")
             return
+        if not self.reviewed_mix and "mix" in self.timeline.plan:
+            mix = self.timeline.plan["mix"]
+            if any(key in mix and mix[key]["volume"] for key in ("voice", "music", "mic")):
+                self.app.status.setText("Review the saved audio mix before exporting.")
+                self.audio()
+                if not self.reviewed_mix:
+                    return
         if not path:
             path, _ = QFileDialog.getSaveFileName(
                 self.app,
