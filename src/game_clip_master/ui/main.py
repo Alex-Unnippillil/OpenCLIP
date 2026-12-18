@@ -117,7 +117,7 @@ class Window(QMainWindow):
         glyph(bar, "shield", size=16)
         text(bar, "Local only", "small")
         bar.addStretch()
-        text(bar, "v0.3", "small")
+        text(bar, "v0.4", "small")
         right = box(gap=19)
         right.setContentsMargins(28, 24, 21, 15)
         full.addLayout(right, 1)
@@ -133,7 +133,7 @@ class Window(QMainWindow):
         footer = row(right)
         glyph(footer, "dot", size=16)
         self.status = text(footer, self.pref.warning or "Ready to capture", "sub", True)
-        footer.addStretch()
+        footer.setStretchFactor(self.status, 1)
         self.finish_button = button(footer, "Stop", self.stop, "record")
         self.finish_button.hide()
         self.views = {}
@@ -198,6 +198,10 @@ class Window(QMainWindow):
         name = Path(self.values["folder"]).name or self.values["folder"]
         self.folder.setText(name if len(name) <= 18 else name[:16] + "…")
         self.folder.setToolTip(self.values["folder"])
+        if hasattr(self, "setup_command"):
+            self.setup_command.setText(
+                r".\tools\Enable-SearchAI.ps1 -Device " + self.values["device"]
+            )
 
     def play_style(self, name):
         if self.update_pref("style", name):
@@ -229,6 +233,11 @@ class Window(QMainWindow):
         bar = row(left)
         self.arm = button(bar, " Enable auto capture", self.toggle_auto, "primary", "play")
         self.events_link = button(bar, "Game events", lambda: self.show_page("Game events"))
+        self.demo_button = button(bar, "Try demo", self.demo, "compact")
+        self.demo_button.setToolTip(
+            "Create an original 12-second sample with audio. No recording required."
+        )
+        self.locked.append(self.demo_button)
         bar.addStretch()
         styles = panel(layout, pad=17, gap=10)
         bar = row(styles)
@@ -476,6 +485,43 @@ class Window(QMainWindow):
             lambda v: self.update_pref("hotkey", v),
         )
         card = panel(layout)
+        text(card, "Search models", "headline")
+        from ..vision.models import inventory
+
+        models = inventory(self.pref.home)
+        bar = row(card)
+        for key, name in (("mobileclip2", "MobileCLIP2"), ("openclip", "OpenCLIP")):
+            ready = models[key]["status"] == "present"
+            text(
+                bar,
+                name + ("  ·  Installed" if ready else "  ·  Not installed"),
+                "mint" if ready else "sub",
+            )
+        bar.addStretch()
+        text(
+            card,
+            "For text search, close Clip Master and run this command in PowerShell from the installation folder. Setup downloads MobileCLIP2 and its dependencies once.",
+            "sub",
+            True,
+        )
+        bar = row(card, 6)
+        command = QLineEdit()
+        command.setReadOnly(True)
+        command.setAccessibleName("Online model installation command")
+        command.setText(r".\tools\Enable-SearchAI.ps1 -Device " + self.values["device"])
+        bar.addWidget(command, 1)
+
+        def copy_command():
+            from PySide6.QtWidgets import QApplication
+
+            QApplication.clipboard().setText(command.text())
+            self.status.setText(
+                "Command copied. Run it from the installation folder after closing the app."
+            )
+
+        button(bar, "Copy command", copy_command, "compact")
+        self.setup_command = command
+        card = panel(layout)
         text(card, "Recording devices", "headline")
         self.option(
             card, "Manual recording monitor", "monitor", {n: f"Monitor {n}" for n in range(10)}
@@ -594,6 +640,19 @@ class Window(QMainWindow):
                     )
             except Exception as exc:
                 self.status.setText(str(exc))
+
+    def demo(self):
+        from .sample import create_sample
+
+        folder = self.values["folder"]
+
+        def loaded(result):
+            self.ready(result)
+            self.status.setText(
+                "Demo ready. Play the sequence, try AI director or export your own cut."
+            )
+
+        self.run("Demo", lambda: create_sample(folder, self.controls), loaded)
 
     def import_file(self):
         path, _ = QFileDialog.getOpenFileName(
@@ -753,7 +812,8 @@ class Window(QMainWindow):
         self.arm.setText(" Disable auto capture" if self.busy == "Auto" else " Enable auto capture")
         self.record.setText(" Stop" if self.busy == "Manual" else " Record")
         self.finish_button.setVisible(
-            self.busy in ("Manual", "Auto", "Import", "Window check", "Search", "Export", "Film")
+            self.busy
+            in ("Manual", "Auto", "Import", "Window check", "Search", "Export", "Film", "Demo")
         )
         self.finish_button.setText("Pause film" if self.busy == "Film" else "Stop")
         self.finish_button.setEnabled(True)
@@ -776,6 +836,11 @@ class Window(QMainWindow):
                 break
             if key == "progress":
                 seconds, total, events = value
+                if self.busy == "Demo":
+                    self.status.setText(
+                        f"Building sample video   ·   {round(100 * seconds / total)}%"
+                    )
+                    continue
                 if self.busy == "Film":
                     continue
                 if self.busy == "Manual":

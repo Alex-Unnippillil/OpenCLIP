@@ -20,7 +20,7 @@ try {
     foreach ($module in @('core.py','cinematic.py','director.py','profiles.py','vision_companion.py')) {
         Copy-Item -LiteralPath (Join-Path 'studio' $module) -Destination $studio
     }
-    foreach ($file in @('studio_bridge.py','Install-Offline.ps1','Inventory.ps1','Inspect-LegionGamingAI.ps1',
+    foreach ($file in @('studio_bridge.py','Enable-SearchAI.ps1','Install-Offline.ps1','Inventory.ps1','Inspect-LegionGamingAI.ps1',
                           'Inspect-LegionModels.ps1','inspect_onnx.py','Scan-StudioRecording.ps1','doctor.py')) {
         Copy-Item -LiteralPath (Join-Path 'tools' $file) -Destination $helpers
     }

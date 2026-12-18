@@ -26,7 +26,13 @@ def find_highlights(app, source):
     bar = row(form)
     text(bar, "Rank by", "sub")
     bar.addStretch()
-    engine = choice(bar, engines, next(iter(list(engines)[1:]), "activity"))
+    preferred = {"MobileCLIP2": "mobileclip2", "OpenCLIP": "openclip"}.get(app.values["detector"])
+    selected = (
+        preferred
+        if preferred in engines
+        else next((k for k in engines if k != "activity"), "activity")
+    )
+    engine = choice(bar, engines, selected)
     query = QLineEdit()
     query.setMaxLength(200)
     query.setPlaceholderText("Describe a moment, e.g. a dramatic finish")
@@ -39,14 +45,14 @@ def find_highlights(app, source):
         note.setText(
             "Search frames with a local vision model. Leave this blank to look for battles, victories and objectives."
             if ai
-            else "Ranks movement and audio changes. Prepare OpenCLIP or MobileCLIP2 for text search."
+            else "Ranks movement and audio changes. For text search, see Settings → Search models."
         )
 
     engine.currentIndexChanged.connect(describe)
     describe()
     bar = row(form)
     text(bar, "Up to", "sub")
-    count = choice(bar, {i: f"{i} cuts" for i in (1, 3, 5, 8, 10, 15, 20, 30)}, 5)
+    count = choice(bar, {i: f"{i} cuts" for i in (1, 2, 3, 5, 8, 10, 15, 20, 30)}, 5)
     bar.addStretch()
     text(bar, "Each", "sub")
     length = choice(bar, {i: f"{i} seconds" for i in (3, 5, 8, 10, 15, 20, 30, 60)}, 8)

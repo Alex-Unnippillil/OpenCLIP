@@ -2,6 +2,7 @@
 
 import json
 import math
+from bisect import bisect_left
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import PureWindowsPath
@@ -135,7 +136,7 @@ def import_events(metadata, directory, home, *, unit, seconds=10, controls=None)
     return publish(home, "Legion highlights", clips)
 
 
-def rank(frames, model, controls):
+def rank(frames, model, controls, *, targeted=False):
     """Keep per-sample costs bounded. Scores are relative, never event probabilities."""
     motion = Motion()
     previous = None
@@ -148,21 +149,43 @@ def rank(frames, model, controls):
         previous = energy if previous is None else previous * 0.85 + energy * 0.15
         if model:
             similarity, label = model.score(frame.rgb)
-            score = 0.84 * similarity + 0.1 * change + 0.06 * burst
+            score = similarity if targeted else 0.84 * similarity + 0.1 * change + 0.06 * burst
         else:
             label = "Audio peak" if burst > change else "Motion peak"
             score = 0.68 * change + 0.32 * burst if frame.audio is not None else change
         if index % 4 == 0:
             controls.report(frame.time, index + 1, 0)
-        if math.isfinite(score) and score > 0.015:
+        if math.isfinite(score) and (targeted or score > 0.015):
             yield Moment(frame.time, label, round(min(score, 1.0), 5))
 
 
-def select(moments, media, count, seconds):
+def matching_windows(samples, media, seconds):
+    """Rank the visible interval, so hard transitions cannot dominate a text search."""
+    times = [m.time for m in samples]
+    last = max(0, media.duration - seconds)
+    for start in sorted({t for t in times if t < last} | {last}):
+        end = min(start + seconds, media.duration)
+        window = samples[bisect_left(times, start) : bisect_left(times, end)]
+        if not window:
+            continue
+        peak = max(window, key=lambda m: (m.score, -abs(m.time - (start + end) / 2)))
+        average = sum(m.score for m in window) / len(window)
+        yield peak.cut(media, seconds) | {
+            "start": start,
+            "end": end,
+            "score": round(0.75 * average + 0.25 * peak.score, 5),
+        }
+
+
+def select(moments, media, count, seconds, targeted=False):
     """Suppress overlapping candidates before restoring source order."""
     selected = []
-    for moment in sorted(moments, key=lambda m: m.score, reverse=True):
-        c = moment.cut(media, seconds)
+    cuts = (
+        matching_windows(list(moments), media, seconds)
+        if targeted
+        else (m.cut(media, seconds) for m in moments)
+    )
+    for c in sorted(cuts, key=lambda c: c["score"], reverse=True):
         if any(c["start"] < x["end"] and c["end"] > x["start"] for x in selected):
             continue
         selected.append(c)
@@ -190,7 +213,7 @@ def highlights(
     query = " ".join(query.split())
     if len(query) > 200 or (query and engine == "activity"):
         raise ValueError("Text search needs a prepared vision model and at most 200 characters.")
-    video = VideoFile(source, fps=2, audio=True, max_width=480)
+    video = VideoFile(source, fps=2, audio=not query, max_width=480)
     model = None
     if engine != "activity":
         if engine not in VISION:
@@ -203,7 +226,8 @@ def highlights(
             prompts=(query, *PROMPTS[-2:]) if query else PROMPTS,
         )
     with closing(video.frames()) as frames:
-        clips = select(rank(frames, model, controls), video.media, count, seconds)
+        candidates = rank(frames, model, controls, targeted=bool(query))
+        clips = select(candidates, video.media, count, seconds, targeted=bool(query))
     if controls.stop.is_set():
         raise InterruptedError("Highlight search cancelled")
     return publish(home, video.media.path, clips) | {"engine": engine}
