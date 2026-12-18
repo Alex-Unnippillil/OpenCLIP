@@ -30,7 +30,16 @@ from ..games import GAMES
 from ..recording import add_media, record
 from ..storage import Store
 from ..styles import STYLES
-from ..workbench import DETECTORS, DURATIONS, LIMITS, QUALITY, Preferences, scan_game, watch
+from ..workbench import (
+    DETECTORS,
+    DURATIONS,
+    LIMITS,
+    QUALITY,
+    Preferences,
+    check_window,
+    scan_game,
+    watch,
+)
 from .art import MINT, Hero, StyleTile, icon
 from .library import Library
 from .widgets import CSS, box, button, check, choice, glyph, page, panel, row, text
@@ -175,9 +184,10 @@ class Window(QMainWindow):
         count = sum(x["enabled"] for x in games.values())
         hits = sum(len(x["events"]) for x in games.values() if x["enabled"])
         self.summary.setText(
-            f"{count} game{'s' if count != 1 else ''} enabled    /    {hits} events    /    {self.values['seconds']} sec clips"
+            f"{count} game{'s' if count != 1 else ''} enabled    /    {hits} event{'s' if hits != 1 else ''}    /    {self.values['seconds']} sec clips"
         )
-        self.folder.setText(Path(self.values["folder"]).name or self.values["folder"])
+        name = Path(self.values["folder"]).name or self.values["folder"]
+        self.folder.setText(name if len(name) <= 18 else name[:16] + "…")
         self.folder.setToolTip(self.values["folder"])
 
     def play_style(self, name):
@@ -261,8 +271,13 @@ class Window(QMainWindow):
         group.setStretch(1, 1)
 
     def events_page(self, layout):
-        desc = panel(layout, 16)
-        text(desc, "Window matching", "headline")
+        desc = panel(layout, 14, 6)
+        heading = row(desc)
+        text(heading, "Window matching", "headline")
+        heading.addStretch()
+        button(heading, " Test game window", self.test_window, "", "System").setToolTip(
+            "Switch to your game within 15 seconds to check recognition without recording."
+        )
         text(
             desc,
             "Only checked games can start automatic capture. Choose Customize to select an exact game file "
@@ -290,6 +305,13 @@ class Window(QMainWindow):
             for event in events.values():
                 event.toggled.connect(lambda _checked, k=key: self.store_game(k))
             self.restore_game(key)
+
+    def test_window(self):
+        settings = self.values["games"]
+        self.run("Window check", lambda: check_window(settings, self.controls), self.status.setText)
+        self.status.setText(
+            "Switch to your game within 15 seconds. This check does not record anything."
+        )
 
     def restore_game(self, key):
         item = self.values["games"][key]
@@ -683,7 +705,7 @@ class Window(QMainWindow):
         self.arm.setEnabled(self.busy in ("", "Auto"))
         self.arm.setText(" Disable auto capture" if self.busy == "Auto" else " Enable auto capture")
         self.record.setText(" Stop" if self.busy == "Manual" else " Record")
-        self.finish_button.setVisible(self.busy in ("Manual", "Auto", "Import"))
+        self.finish_button.setVisible(self.busy in ("Manual", "Auto", "Import", "Window check"))
         self.finish_button.setEnabled(True)
         if not self.busy:
             self.state.setText("STANDBY")
@@ -692,7 +714,9 @@ class Window(QMainWindow):
     def stop(self):
         self.controls.stop.set()
         self.finish_button.setEnabled(False)
-        self.status.setText("Finishing local files…")
+        self.status.setText(
+            "Stopping…" if self.busy == "Window check" else "Finishing local files…"
+        )
 
     def poll(self):
         while True:

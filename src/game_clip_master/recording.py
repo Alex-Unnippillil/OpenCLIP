@@ -16,7 +16,7 @@ from .editor import save
 from .media import FFMPEG, probe, run
 
 
-def add_media(store, path, label, source=None):
+def add_media(store, path, label, source=None, fps=30):
     media = probe(path)
     if not store.session:
         store.start(source or media.path)
@@ -28,7 +28,7 @@ def add_media(store, path, label, source=None):
         {
             "project": store.session,
             "aspect_ratio": "16:9",
-            "output_fps": 30,
+            "output_fps": fps,
             "clips": [{"source": str(media.path), "start": 0, "end": media.duration}],
         },
     )
@@ -156,7 +156,7 @@ def record(store, source, controls, width, fps, max_seconds, device=None):
         muxed.replace(video)
     if track:
         sound.unlink()
-    result = add_media(store, video, "Recording")
+    result = add_media(store, video, "Recording", fps=fps)
     store.exported(store.session, video)
     return result | {
         "encoder": codec,

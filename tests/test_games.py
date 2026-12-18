@@ -81,6 +81,20 @@ def test_window_identity_fails_closed():
         validate_games(games)
 
 
+def test_game_window_check_has_no_media_dependency():
+    controls = SimpleNamespace(stop=SimpleNamespace(wait=lambda delay: False))
+    target = Window(28, 17, r"C:\Game\League of Legends.exe")
+    assert "League of Legends matched" in workbench.check_window(
+        defaults(), controls, lambda: target
+    )
+    assert "No match" in workbench.check_window(defaults(), controls, lambda: None)
+    controls = Controls()
+    controls.stop.set()
+    assert "cancelled" in workbench.check_window(
+        defaults(), controls, lambda: pytest.fail("Unexpected read")
+    )
+
+
 def test_preferences_round_trip_and_recovery(tmp_path):
     pref = Preferences(tmp_path)
     games = defaults()

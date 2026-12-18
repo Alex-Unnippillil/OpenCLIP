@@ -139,6 +139,20 @@ def scan_game(home, values, key, path, controls, marks=()):
         return session.scan(VideoFile(path, session.config.sample_fps), analyzer)
 
 
+def check_window(settings, controls, monitor=foreground):
+    """Let players check the launcher and game mapping without opening a recorder."""
+    if not any(item["enabled"] for item in settings.values()):
+        return "Check at least one game before testing."
+    focus = Focus(settings)
+    for _ in range(43):
+        if controls.stop.wait(0.35):
+            return "Window check cancelled."
+        key = focus.update(monitor())
+        if key:
+            return f"{GAMES[key].name} matched. No video or audio was recorded."
+    return "No match. Check the game is enabled and choose its actual .exe in Customize."
+
+
 def watch(
     home, values, controls, report, monitor=foreground, active=active_window, backend=WindowsCapture
 ):
@@ -178,6 +192,7 @@ def watch(
             source = backend(fps, window=target.handle, guard=controls.guard)
             source.title = GAMES[key].name
             report("recording", source.title)
+            result = None
             with Store(values["folder"]) as store:
                 session = game_session(store, controls, values, key)
                 try:
@@ -192,8 +207,8 @@ def watch(
                 except RuntimeError as exc:
                     if str(exc) != "No frames captured" or controls.guard():
                         raise
-                else:
-                    report("saved", result)
+            if result is not None:
+                report("saved", result)
             del vision
             focus.update(None)
             if not controls.stop.is_set():

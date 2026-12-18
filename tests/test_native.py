@@ -56,6 +56,7 @@ def test_bounded_manual_recording_and_reversible_archive(tmp_path, monkeypatch, 
         (item,) = store.library()
         assert item["offset"] == 0 and item["label"] == "Recording"
         assert Timeline(item["edl"]).clips[0]["source"] == str(media.path)
+        assert Timeline(item["edl"]).plan["output_fps"] == 10
         store.archive([item["session"]])
         assert store.library() == [] and store.library(True) == [item]
         assert media.path.is_file()
@@ -87,6 +88,7 @@ def test_all_grades_export_distinct_frames(sample, tmp_path):
 def test_desktop_saves_games_imports_edits_and_renders(tmp_path, sample, monkeypatch):
     monkeypatch.setenv("QT_QPA_PLATFORM", os.getenv("QT_QPA_PLATFORM", "offscreen"))
     pytest.importorskip("PySide6")
+    from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QApplication
 
     from game_clip_master.ui.main import Window
@@ -106,9 +108,16 @@ def test_desktop_saves_games_imports_edits_and_renders(tmp_path, sample, monkeyp
     try:
         window.show()
         window.resize(1000, 650)
-        app.processEvents()
+        QTest.qWait(150)
         assert not window.busy and window.arm.isEnabled()
-        assert window.views["Capture"].horizontalScrollBar().maximum() == 0
+        page = window.views["Capture"]
+        assert page.horizontalScrollBar().maximum() == 0, (
+            window.size(),
+            page.size(),
+            page.viewport().size(),
+            page.widget().minimumSizeHint(),
+            [page.widget().layout().itemAt(i).minimumSize() for i in range(3)],
+        )
         window.events_link.click()
         enabled, events, _ = window.game_rows["pubg"]
         enabled.click()

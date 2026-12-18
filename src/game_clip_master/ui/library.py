@@ -183,6 +183,7 @@ class Library:
         menu.setStyleSheet(
             "QMenu{background:#1c2435;padding:5px;}QMenu::item{padding:7px;}QMenu::item:selected{background:#27504c;}"
         )
+        menu.addAction("Export clip to share…", lambda: self.share(item))
         menu.addAction("Edit entire session", lambda: self.load(item["edl"]))
         menu.addAction("Open source folder", lambda: self.open_folder(Path(item["path"]).parent))
         menu.addAction("Copy file path", lambda: self.copy_path(item["path"]))
@@ -197,6 +198,10 @@ class Library:
         menu.exec(QCursor.pos())
         menu.deleteLater()
 
+    def share(self, item):
+        if self.load(item["edl"], item):
+            self.export()
+
     def copy_path(self, path):
         QApplication.clipboard().setText(path)
         self.app.status.setText("Local path copied. No file was uploaded.")
@@ -205,6 +210,9 @@ class Library:
         self.archive({item["session"] for item in self.filtered})
 
     def archive(self, ids):
+        if self.app.busy:
+            self.app.status.setText("Finish the current task before changing collections.")
+            return
         archive = not self.archive_filter.currentData()
         message = f"{'Archive' if archive else 'Restore'} {len(ids)} sessions? Files stay on disk."
         if (
@@ -305,6 +313,7 @@ class Library:
             self.fps.setCurrentIndex(self.fps.findData(fps))
             self.rebuild(0)
             self.app.show_page("Editor")
+            return True
         except (ValueError, OSError) as exc:
             self.app.status.setText(str(exc))
 

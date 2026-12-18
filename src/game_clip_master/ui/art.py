@@ -16,7 +16,7 @@ from PySide6.QtGui import (
     QRadialGradient,
 )
 from PySide6.QtSvg import QSvgRenderer
-from PySide6.QtWidgets import QFrame, QPushButton
+from PySide6.QtWidgets import QFrame, QPushButton, QSizePolicy
 
 from ..styles import STYLES
 
@@ -214,11 +214,16 @@ class StyleTile(QPushButton):
         self.setToolTip("Natural color" if name == "Auto" else name + " export filter")
         self.setFixedHeight(82)
         self.setMinimumWidth(62)
+        # Eight equal columns should shrink before the page needs a scroll bar.
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.clicked.connect(lambda: choose(name))
 
+    def minimumSizeHint(self):
+        return QSize(62, 82)
+
     def sizeHint(self):
-        return QSize(92, 82)
+        return self.minimumSizeHint()
 
     def paintEvent(self, event):
         p = QPainter(self)
