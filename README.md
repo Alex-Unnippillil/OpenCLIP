@@ -8,7 +8,9 @@ Independent, local-first Windows gaming and AI video workstation. Not affiliated
 
 ## Start on Windows 11
 
-Install **Python 3.12 x64** with Tcl/Tk, the Python launcher, and **FFmpeg** with ffprobe on PATH. Choose a fresh local folder with write access.
+**Recommended** — Extract the complete [Windows kit from a successful main build](https://github.com/Alex-Unnippillil/OpenCLIP/actions/workflows/ci.yml?query=branch%3Amain) and double-click **Setup.exe**. [Windows setup](docs/windows.md#windows-setup) installs per user and fetches missing prerequisites. The unsigned installer stays inside the extracted kit.
+
+For a portable folder or source checkout, install **Python 3.12 x64** with Tcl/Tk, the Python launcher, and **FFmpeg** with ffprobe on PATH. Choose a fresh local folder with write access.
 
 | Installation | PowerShell command from the project folder |
 | --- | --- |

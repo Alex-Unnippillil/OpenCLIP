@@ -2,6 +2,14 @@
 
 Use a standard Windows 11 x64 account. Install Git, a supported Python 3.11–3.13 x64 with the Python launcher and App Installer. The tested CI configuration uses Python 3.12 for Windows. Keep Studio's `studio\.venv` separate.
 
+## Windows setup
+
+Download **Game-Clip-Master-Windows-x64-Python312** from a successful [Game Clip Master CI run on main](https://github.com/Alex-Unnippillil/OpenCLIP/actions/workflows/ci.yml?query=branch%3Amain). Extract the complete ZIP into a short writable local path, then double-click **Setup.exe**. This unsigned x64 C++ program needs the files beside it. Verify the source before launching. Follow Windows and organization policies for downloaded programs.
+
+Setup installs under `%LOCALAPPDATA%\Programs\GameClipMaster\<build>`, adds per-user Start menu shortcuts and opens the desktop. It uses installed 64-bit Python 3.12 with Tcl/Tk or tries a per-user install via WinGet. If FFmpeg or ffprobe is absent from PATH, it downloads the same Gyan 9.1 build used by CI, checks the pinned SHA-256 and installs just the two programs privately. Internet access is needed for missing prerequisites. Python packages come from the kit's checked wheels. No admin rights, system PATH edit or driver installation is requested.
+
+A later kit gets a separate installation folder. Optional model packages installed into an older virtual environment may need reinstalling. To uninstall, close the desktop, remove its two Start menu shortcuts and the corresponding program folder. Keep the separate `%LOCALAPPDATA%\GameClipMaster` data folder and any custom recording folders.
+
 ## Install the offline kit
 
 For the model-free desktop or an already exported OpenVINO bundle, use the **Game-Clip-Master-Windows-x64-Python312** artifact from a successful Game Clip Master CI run on this repository. Download while connected. Extract it into a new writable local directory. Install x64 Python 3.12 with Tcl/Tk and FFmpeg separately. From PowerShell in the extracted folder run the following.
@@ -15,7 +23,7 @@ Choose **Capture → Try demo** or **Import video** to try the editor immediatel
 
 The installer checks each wheel against the included SHA-256 manifest and installs with `--no-index`. The manifest detects damage. Verify the artifact source before use. If PowerShell blocks downloaded scripts, follow the machine's script policy. A Git checkout is another installation route. The kit contains no gameplay, models or GPU drivers. Install optional [PyTorch search](editor.md#set-up-text-search-on-windows) or [English speech recognition](editor.md#transcribe-and-cut-to-matches) with the desktop closed. These setup steps require network access. The kit includes the Studio film worker modules. The full Studio application remains a separate installation.
 
-To build your own kit on Windows x64 with Python 3.12 on PATH, run `.\tools\Build-OfflineKit.ps1 -Destination C:\Temp\GCM-offline` from a source checkout with package index access. The destination must be new.
+To build your own kit on Windows x64 with Python 3.12 on PATH, Visual Studio x64 C++ build tools and a Windows SDK, run `.\tools\Build-OfflineKit.ps1 -Destination C:\Temp\GCM-offline` from a source checkout with package index access. The destination must be new.
 
 ## Verify the media tools
 

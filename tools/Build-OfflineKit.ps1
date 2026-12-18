@@ -12,7 +12,7 @@ Push-Location (Split-Path -Parent $PSScriptRoot)
 try {
     python -m pip wheel --wheel-dir $wheels '.[capture-win,inspect,openvino,desktop]'
     if ($LASTEXITCODE -ne 0) { throw 'Failed to build offline wheels.' }
-    Copy-Item -LiteralPath 'Game-Clip-Master.cmd','README.md','LICENSE','NOTICE' -Destination $kit
+    Copy-Item -LiteralPath 'Game-Clip-Master.cmd','README.md','LICENSE','NOTICE','pyproject.toml' -Destination $kit
     Copy-Item -LiteralPath 'docs' -Destination $kit -Recurse
     # Keep Studio modules separate from the Apache-licensed package. No ML stack is imported by the helper.
     $studio = Join-Path $kit 'studio'
@@ -20,7 +20,7 @@ try {
     foreach ($module in @('core.py','cinematic.py','director.py','profiles.py','vision_companion.py')) {
         Copy-Item -LiteralPath (Join-Path 'studio' $module) -Destination $studio
     }
-    foreach ($file in @('studio_bridge.py','Enable-SearchAI.ps1','Enable-Captions.ps1','Install-Offline.ps1','Inventory.ps1','Inspect-LegionGamingAI.ps1',
+    foreach ($file in @('setup_windows.py','launch_windows.py','studio_bridge.py','Enable-SearchAI.ps1','Enable-Captions.ps1','Install-Offline.ps1','Inventory.ps1','Inspect-LegionGamingAI.ps1',
                           'Inspect-LegionModels.ps1','inspect_onnx.py','Scan-StudioRecording.ps1','doctor.py')) {
         Copy-Item -LiteralPath (Join-Path 'tools' $file) -Destination $helpers
     }
@@ -29,4 +29,5 @@ try {
         [pscustomobject]@{Name=$file.Name; SHA256=(Get-FileHash -LiteralPath $file.FullName).Hash}
     }
     $hashes | ConvertTo-Json | Set-Content -Path (Join-Path $kit 'wheels.json') -Encoding UTF8
+    & (Join-Path $PSScriptRoot 'Build-Setup.ps1') -Kit $kit
 } finally { Pop-Location }
