@@ -36,7 +36,7 @@ if not (3,11) <= sys.version_info[:2] < (3,14):
     sys.exit('Python 3.11 to 3.13 is required.')
 '@
     Invoke-GcmPython -Arguments @('-c', $guard, $Runtime)
-    $extras = @('capture-win','inspect')
+    $extras = @('capture-win','inspect','desktop')
     if ($Cuda) {
         Invoke-GcmPython -Arguments @('-m','pip','install','--index-url','https://download.pytorch.org/whl/cu132',
             'torch==2.15.0+cu132','torchvision==0.29.2+cu132')

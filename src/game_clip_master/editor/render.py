@@ -6,10 +6,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from ..media import FFMPEG, LOCAL, local_path, probe, run
+from ..styles import grade
 from . import load
 
 
-def render(edl_path, output, short_side=1080):
+def render(edl_path, output, short_side=1080, style="Auto"):
+    filters = grade(style)
     edl_path = local_path(local_path(edl_path).resolve())
     output = local_path(local_path(output).resolve())
     edl = load(edl_path)
@@ -50,7 +52,7 @@ def render(edl_path, output, short_side=1080):
                 "-map",
                 "0:v:0",
                 "-vf",
-                f"{fit},setsar=1,fps={fps}",
+                f"{fit},setsar=1,fps={fps}{filters}",
                 "-c:v",
                 "libx264",
                 "-bf",

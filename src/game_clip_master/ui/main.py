@@ -1,0 +1,743 @@
+"""Game Clip Master. The UI thread only owns widgets and lightweight preferences."""
+
+import copy
+import json
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from queue import Empty, SimpleQueue
+
+from PySide6.QtCore import QSize, QTimer
+from PySide6.QtGui import QFont
+from PySide6.QtWidgets import (
+    QDialog,
+    QFileDialog,
+    QFrame,
+    QLineEdit,
+    QMainWindow,
+    QMessageBox,
+    QPlainTextEdit,
+    QStackedWidget,
+    QSystemTrayIcon,
+    QWidget,
+)
+
+from .. import cli
+from ..capture.windows import DXCam
+from ..controls import Controls
+from ..games import GAMES
+from ..recording import add_media, record
+from ..storage import Store
+from ..styles import STYLES
+from ..workbench import DETECTORS, DURATIONS, LIMITS, QUALITY, Preferences, scan_game, watch
+from .art import MINT, Hero, StyleTile, icon
+from .library import Library
+from .widgets import CSS, box, button, check, choice, glyph, page, panel, row, text
+
+PAGES = {
+    "Capture": "Record full sessions or save just the moments that matter.",
+    "Game events": "Choose the games to watch and the events to keep.",
+    "Clip library": "Browse local clips and recordings. Original files stay in place.",
+    "Editor": "Trim, arrange and export a new video without changing the original.",
+    "Settings": "Choose your local devices and highlight detector.",
+    "System": "Check your hardware, media tools and optional models.",
+}
+
+
+def clock(seconds):
+    seconds = int(seconds)
+    return f"{seconds // 3600:02}:{seconds // 60 % 60:02}:{seconds % 60:02}"
+
+
+class Window(QMainWindow):
+    def __init__(self, home):
+        super().__init__()
+        self.pref = Preferences(home)
+        self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="gcm")
+        self.task = None
+        self.messages = SimpleQueue()
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.poll)
+        self.busy = ""
+        self.locked = []
+        self.setWindowTitle("Game Clip Master")
+        self.setWindowIcon(icon("brand", size=40))
+        self.setMinimumSize(984, 630)
+        self.resize(1230, 776)
+        self.setFont(QFont("Segoe UI" if sys.platform == "win32" else "DejaVu Sans"))
+        self.setStyleSheet(CSS)
+        self.tray = QSystemTrayIcon(self.windowIcon(), self)
+        self.tray.setToolTip("Game Clip Master")
+        if QSystemTrayIcon.isSystemTrayAvailable():
+            self.tray.show()
+        root = QWidget()
+        self.setCentralWidget(root)
+        full = box(root, horizontal=True, gap=0)
+        strip = QFrame()
+        strip.setObjectName("rail")
+        strip.setFixedWidth(202)
+        full.addWidget(strip)
+        rail = box(strip, pad=16, gap=6)
+        rail.setContentsMargins(15, 25, 15, 18)
+        logo = row(rail, 9)
+        glyph(logo, "brand", size=29)
+        text(logo, "Clip Master", "headline")
+        logo.addStretch()
+        rail.addSpacing(25)
+        text(rail, "   WORKSPACE", "section")
+        rail.addSpacing(4)
+        self.nav = {}
+        for name in PAGES:
+            if name == "Settings":
+                rail.addStretch()
+            b = button(rail, "  " + name, lambda n=name: self.show_page(n), "nav", name)
+            b.setIconSize(QSize(20, 20))
+            b.setCheckable(True)
+            self.nav[name] = b
+        rail.addSpacing(10)
+        divider = QFrame()
+        divider.setObjectName("divider")
+        divider.setFixedHeight(1)
+        rail.addWidget(divider)
+        rail.addSpacing(8)
+        bar = row(rail)
+        bar.addSpacing(4)
+        glyph(bar, "shield", size=16)
+        text(bar, "Local only", "small")
+        bar.addStretch()
+        text(bar, "v0.3", "small")
+        right = box(gap=19)
+        right.setContentsMargins(28, 24, 21, 15)
+        full.addLayout(right, 1)
+        top = row(right)
+        captions = box(gap=4)
+        top.addLayout(captions, 1)
+        self.heading = text(captions, "Capture", "display")
+        self.subtitle = text(captions, PAGES["Capture"], "sub", True)
+        self.import_button = button(top, " Import video", self.import_file, "", "import")
+        self.locked.append(self.import_button)
+        self.stack = QStackedWidget()
+        right.addWidget(self.stack, 1)
+        footer = row(right)
+        glyph(footer, "dot", size=16)
+        self.status = text(footer, self.pref.warning or "Ready to capture", "sub", True)
+        footer.addStretch()
+        self.finish_button = button(footer, "Stop", self.stop, "record")
+        self.finish_button.hide()
+        self.views = {}
+        self.library = Library(self)
+        for name, builder in zip(
+            PAGES,
+            [
+                self.capture_page,
+                self.events_page,
+                self.library.build,
+                self.library.editor,
+                self.settings_page,
+                self.system_page,
+            ],
+            strict=True,
+        ):
+            scroll, layout = page()
+            self.stack.addWidget(scroll)
+            self.views[name] = scroll
+            builder(layout)
+            layout.addStretch()
+        self.show_page("Capture")
+        self.describe()
+
+    @property
+    def values(self):
+        return self.pref.data
+
+    def show_page(self, name):
+        self.heading.setText(name)
+        self.subtitle.setText(PAGES[name])
+        for key, b in self.nav.items():
+            b.setChecked(key == name)
+            b.setIcon(icon(key, MINT if key == name else "#9eacc4"))
+        self.stack.setCurrentWidget(self.views[name])
+        if name == "Clip library":
+            self.library.refresh()
+
+    def update_pref(self, key, value):
+        try:
+            self.pref.save({key: value})
+        except (ValueError, OSError) as exc:
+            self.status.setText(str(exc))
+            return False
+        self.describe()
+        return True
+
+    def describe(self):
+        games = self.values["games"]
+        count = sum(x["enabled"] for x in games.values())
+        hits = sum(len(x["events"]) for x in games.values() if x["enabled"])
+        self.summary.setText(
+            f"{count} game{'s' if count != 1 else ''} enabled    /    {hits} events    /    {self.values['seconds']} sec clips"
+        )
+        self.folder.setText(Path(self.values["folder"]).name or self.values["folder"])
+        self.folder.setToolTip(self.values["folder"])
+
+    def play_style(self, name):
+        if self.update_pref("style", name):
+            for key, tile in self.tiles.items():
+                tile.setChecked(key == name)
+            self.library.sync_style(name)
+
+    def option(self, layout, label, key, choices):
+        bar = row(layout)
+        text(bar, label, "sub")
+        bar.addStretch()
+        combo = choice(bar, choices, self.values[key], lambda value: self.update_pref(key, value))
+        combo.setFixedWidth(166)
+        self.locked.append(combo)
+        return combo
+
+    def capture_page(self, layout):
+        hero = Hero()
+        hero.setMinimumHeight(186)
+        layout.addWidget(hero)
+        left = box(hero, pad=24, gap=9)
+        bar = row(left, 6)
+        glyph(bar, "bolt", MINT, 16)
+        self.state = text(bar, "STANDBY", "mint")
+        bar.addStretch()
+        text(left, "Automatic highlights", "hero")
+        self.summary = text(left, "", "sub")
+        left.addSpacing(6)
+        bar = row(left)
+        self.arm = button(bar, " Enable auto capture", self.toggle_auto, "primary", "play")
+        self.events_link = button(bar, "Game events", lambda: self.show_page("Game events"))
+        bar.addStretch()
+        styles = panel(layout, pad=17, gap=10)
+        bar = row(styles)
+        text(bar, "Clip style", "headline")
+        bar.addStretch()
+        text(bar, "Applied on export", "small")
+        bar = row(styles, 8)
+        self.tiles = {}
+        for name in STYLES:
+            tile = StyleTile(name, self.play_style)
+            tile.setChecked(name == self.values["style"])
+            bar.addWidget(tile, 1)
+            self.tiles[name] = tile
+        group = row(layout, 16)
+        auto = panel(group, pad=18, gap=13)
+        head = row(auto)
+        glyph(head, "timer")
+        text(head, "Highlight settings", "headline")
+        head.addStretch()
+        self.option(auto, "Quality", "quality", QUALITY.keys())
+        self.option(auto, "Clip length", "seconds", {s: f"{s} seconds" for s in DURATIONS})
+        self.locked.append(
+            check(
+                auto,
+                "Notify when clips are ready",
+                self.values["notify"],
+                lambda v: self.update_pref("notify", v),
+            )
+        )
+        bar = row(auto, 5)
+        glyph(bar, "folder", "#aab7cf", 17)
+        self.folder = text(bar, "", "small")
+        self.folder.setMaximumWidth(165)
+        bar.addStretch()
+        self.locked.append(button(bar, "Change", self.change_folder, "ghost"))
+        manual = panel(group, pad=18, gap=13)
+        head = row(manual)
+        glyph(head, "dot", "#fc8d9b")
+        text(head, "Manual recording", "headline")
+        head.addStretch()
+        self.option(manual, "Quality", "manual_quality", QUALITY.keys())
+        self.option(manual, "Time limit", "minutes", {m: f"{m} minutes" for m in LIMITS})
+        manual.addStretch()
+        bar = row(manual)
+        self.elapsed = text(bar, "00:00:00", "clock")
+        bar.addStretch()
+        self.record = button(bar, " Record", self.toggle_manual, "record", "dot")
+        group.setStretch(0, 1)
+        group.setStretch(1, 1)
+
+    def events_page(self, layout):
+        desc = panel(layout, 16)
+        text(desc, "Window matching", "headline")
+        text(
+            desc,
+            "Only checked games can start automatic capture. Choose Customize to select an exact game file "
+            "or change the phrases to match your language and HUD.",
+            "sub",
+            True,
+        )
+        self.game_rows = {}
+        for key, game in GAMES.items():
+            card = panel(layout, 15, 9)
+            top = row(card)
+            settings = self.values["games"][key]
+            enabled = check(top, game.name, settings["enabled"])
+            enabled.setStyleSheet("font-weight:600;font-size:15px;")
+            top.addStretch()
+            path = text(top, "", "small")
+            path.setMaximumWidth(245)
+            button(top, "Customize", lambda k=key: self.edit_game(k), "ghost", "Editor")
+            bar = row(card, 18)
+            bar.addSpacing(22)
+            events = {label: check(bar, label, label in settings["events"]) for label in game.cues}
+            bar.addStretch()
+            self.game_rows[key] = (enabled, events, path)
+            enabled.toggled.connect(lambda _checked, k=key: self.store_game(k))
+            for event in events.values():
+                event.toggled.connect(lambda _checked, k=key: self.store_game(k))
+            self.restore_game(key)
+
+    def restore_game(self, key):
+        item = self.values["games"][key]
+        enabled, events, path = self.game_rows[key]
+        for widget, value in [
+            (enabled, item["enabled"]),
+            *((ev, k in item["events"]) for k, ev in events.items()),
+        ]:
+            widget.blockSignals(True)
+            widget.setChecked(value)
+            widget.blockSignals(False)
+        path.setText(
+            Path(item["path"]).name if item["path"] else GAMES[key].exe or "Select an .exe"
+        )
+        path.setToolTip(item["path"] or GAMES[key].exe)
+
+    def store_game(self, key):
+        enabled, events, _ = self.game_rows[key]
+        games = copy.deepcopy(self.values["games"])
+        item = games[key]
+        item["enabled"] = enabled.isChecked()
+        item["events"] = [k for k, ev in events.items() if ev.isChecked()]
+        if self.update_pref("games", games):
+            self.status.setText("Event settings saved")
+        self.restore_game(key)
+
+    def edit_game(self, key):
+        dialog = QDialog(self)
+        dialog.setWindowTitle(GAMES[key].name)
+        dialog.setMinimumWidth(590)
+        form = box(dialog, pad=24, gap=12)
+        games = copy.deepcopy(self.values["games"])
+        item = games[key]
+        text(form, GAMES[key].name, "headline")
+        text(
+            form,
+            "Choose the game executable to match its full path. The file is never launched.",
+            "sub",
+            True,
+        )
+        bar = row(form)
+        path = QLineEdit(item["path"])
+        path.setPlaceholderText(GAMES[key].exe or "Select a game executable")
+        bar.addWidget(path)
+
+        def browse():
+            file, _ = QFileDialog.getOpenFileName(
+                dialog, "Choose the game executable", "", "Applications (*.exe)"
+            )
+            if file:
+                path.setText(file)
+
+        button(bar, "Browse", browse)
+        if key == "league":
+            text(form, "Local player scores  ·  Optional", "headline")
+            text(
+                form,
+                "Choose Riot’s public root certificate to read your kills, assists and deaths from the game on this PC. Clear it for visual detection only.",
+                "sub",
+                True,
+            )
+            bar = row(form)
+            root = QLineEdit(self.values["league_root"])
+            root.setReadOnly(True)
+            root.setPlaceholderText("Off  ·  Visual detection only")
+            bar.addWidget(root, 1)
+
+            def choose_root():
+                file, _ = QFileDialog.getOpenFileName(
+                    dialog,
+                    "Select Riot’s public root certificate",
+                    "",
+                    "Certificates (*.pem *.crt)",
+                )
+                if file:
+                    root.setText(file)
+
+            button(bar, "Choose certificate", choose_root)
+            button(bar, "Clear", root.clear, "ghost")
+        text(form, "Text cues", "headline")
+        text(form, "Enter phrases as they appear in the HUD. Separate alternatives with |.", "sub")
+        fields = {}
+        for label, cues in item["cues"].items():
+            bar = row(form)
+            text(bar, label).setMinimumWidth(100)
+            fields[label] = QLineEdit(cues)
+            bar.addWidget(fields[label])
+        error = text(form, "", "watch", True)
+
+        def save():
+            item["path"] = path.text().strip()
+            item["cues"] = {k: field.text() for k, field in fields.items()}
+            try:
+                changes = {"games": games}
+                if key == "league":
+                    changes["league_root"] = root.text()
+                    if root.text():
+                        from ..league import LiveClient
+
+                        LiveClient(root.text())
+                self.pref.save(changes)
+            except (OSError, ValueError) as exc:
+                error.setText(str(exc))
+            else:
+                self.describe()
+                self.restore_game(key)
+                dialog.accept()
+
+        bar = row(form)
+        bar.addStretch()
+        button(bar, "Cancel", dialog.reject)
+        button(bar, "Save profile", save, "primary")
+        dialog.exec()
+
+    def settings_page(self, layout):
+        card = panel(layout)
+        text(card, "Detection", "headline")
+        self.option(card, "Game event detector", "detector", DETECTORS.keys())
+        self.option(card, "AI inference device", "device", ["cpu", "cuda"])
+        text(
+            card,
+            "On-screen text reads visible HUD banners locally. Adjust phrases in Game events. "
+            "AI detectors require a prepared checkpoint. Both methods can miss events or misread another player’s actions.",
+            "sub",
+            True,
+        )
+        check(
+            card,
+            "Ctrl+Alt+F8 saves a moment during auto capture",
+            self.values["hotkey"],
+            lambda v: self.update_pref("hotkey", v),
+        )
+        card = panel(layout)
+        text(card, "Recording devices", "headline")
+        self.option(
+            card, "Manual recording monitor", "monitor", {n: f"Monitor {n}" for n in range(10)}
+        )
+        text(
+            card,
+            "Monitor indices start at zero. Automatic capture only records the recognized game window.",
+            "sub",
+            True,
+        )
+        bar = row(card)
+        text(bar, "Audio input", "sub")
+        self.devices = choice(
+            bar,
+            {None: "Off · silent recording"}
+            if self.values["input_id"] is None
+            else {
+                None: "Off · silent recording",
+                self.values["input_id"]: f"Input {self.values['input_id']}",
+            },
+            self.values["input_id"],
+            lambda v: self.update_pref("input_id", v),
+        )
+        self.devices.setMinimumWidth(240)
+        button(bar, "Find inputs", self.list_devices)
+        text(
+            card,
+            "Recording audio is optional. A selected device may be a microphone. Verify the input before starting.",
+            "sub",
+            True,
+        )
+        bar = row(card)
+        button(
+            bar,
+            "Open library folder",
+            lambda: self.library.open_folder(self.values["folder"]),
+            "",
+            "folder",
+        )
+        button(bar, "Change folder", self.change_folder)
+        bar.addStretch()
+
+    def list_devices(self):
+        try:
+            import sounddevice as sd
+
+            devices = {
+                i: d["name"] for i, d in enumerate(sd.query_devices()) if d["max_input_channels"]
+            }
+        except Exception as exc:
+            self.status.setText(str(exc))
+            return
+        self.devices.blockSignals(True)
+        self.devices.clear()
+        self.devices.addItem("Off · silent recording", None)
+        for i, name in devices.items():
+            self.devices.addItem(f"{i} · {name}", i)
+        current = self.values["input_id"]
+        if current not in devices:
+            self.update_pref("input_id", None)
+        self.devices.setCurrentIndex(max(0, self.devices.findData(current)))
+        self.devices.blockSignals(False)
+
+    def system_page(self, layout):
+        card = panel(layout)
+        text(card, "Local checks", "headline")
+        bar = row(card)
+        for title, args in [
+            ("Check hardware", ["doctor", "--probe-encoders"]),
+            ("Verify models", ["models", "--verify"]),
+        ]:
+
+            def run(args=args):
+                opts = cli.parser().parse_args([*args, "--home", str(self.pref.home)])
+                self.run(
+                    "Checking",
+                    lambda: cli.execute(opts),
+                    lambda d: self.log.setPlainText(json.dumps(d, indent=2)),
+                )
+
+            button(bar, title, run)
+        button(bar, "Advanced tools", self.advanced)
+        bar.addStretch()
+        self.log = QPlainTextEdit()
+        self.log.setReadOnly(True)
+        self.log.setMinimumHeight(345)
+        self.log.setPlaceholderText(
+            "Hardware and model reports appear here. Advanced tools open the classic interface for OpenVINO, DXCam, motion and audio scoring."
+        )
+        card.addWidget(self.log)
+
+    def advanced(self):
+        subprocess.Popen(
+            [
+                sys.executable,
+                "-m",
+                "game_clip_master",
+                "desktop",
+                "--classic",
+                "--home",
+                self.values["folder"],
+            ]
+        )
+
+    def change_folder(self):
+        path = QFileDialog.getExistingDirectory(
+            self, "Choose library folder", self.values["folder"]
+        )
+        if path:
+            try:
+                with Store(path):
+                    pass
+                if self.update_pref("folder", path):
+                    self.status.setText(
+                        "Library switched. Existing files remain in the previous folder."
+                    )
+            except Exception as exc:
+                self.status.setText(str(exc))
+
+    def import_file(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Import local video", "", "Video (*.mkv *.mp4 *.mov *.webm *.avi *.m4v *.ts)"
+        )
+        if not path:
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Import video")
+        form = box(dialog, pad=20, gap=12)
+        text(form, Path(path).name, "headline")
+        text(form, "Edit the full source, or find the selected game’s events in it.", "sub", True)
+        mode = choice(
+            form,
+            {
+                "full": "Edit full recording",
+                "motion": "Look for motion",
+                **{k: g.name for k, g in GAMES.items()},
+            },
+            "full",
+        )
+        marks = QLineEdit()
+        marks.setPlaceholderText("Optional marks in seconds, e.g. 15, 56.5")
+        marks.setEnabled(False)
+        mode.currentIndexChanged.connect(lambda: marks.setEnabled(mode.currentData() != "full"))
+        form.addWidget(marks)
+        bar = row(form)
+        bar.addStretch()
+        button(bar, "Cancel", dialog.reject)
+        button(bar, "Import", dialog.accept, "primary")
+        if dialog.exec():
+            try:
+                times = (
+                    ()
+                    if mode.currentData() == "full"
+                    else tuple(float(t) for t in marks.text().split(",") if t.strip())
+                )
+                self.import_video(path, mode.currentData(), times)
+            except ValueError:
+                self.status.setText("Enter marks as comma-separated seconds.")
+
+    def import_video(self, path, mode="full", marks=()):
+        data = self.values
+
+        def work():
+            if mode == "full":
+                with Store(data["folder"]) as store:
+                    return add_media(store, path, "Imported")
+            if mode == "motion":
+                args = cli.parser().parse_args(
+                    ["scan-file", "--home", data["folder"], "--", str(path)]
+                )
+                args.mark_at = marks
+                args.pre, args.post = data["seconds"] * 0.7, data["seconds"] * 0.3
+                return cli.execute(args, self.controls)
+            return scan_game(self.pref.home, data, mode, path, self.controls, marks)
+
+        self.run("Import", work, self.ready)
+
+    def ready(self, result):
+        if result.get("edl"):
+            count = result["events"]
+            self.status.setText(f"{count} clip{'s' if count != 1 else ''} ready for review")
+            self.library.load(result["edl"])
+        else:
+            self.status.setText(
+                "No matching event. Try a manual mark, different text cues or the full recording."
+            )
+
+    def confirm(self, message):
+        audio = self.values["input_id"]
+        message += "\n\n" + (
+            "Audio is off." if audio is None else f"Audio input {audio} will also be recorded."
+        )
+        return (
+            QMessageBox.question(self, "Confirm recording", message)
+            == QMessageBox.StandardButton.Yes
+        )
+
+    def toggle_auto(self):
+        if self.busy == "Auto":
+            self.stop()
+        elif self.confirm(
+            "Watch enabled games until you stop or close the app? Only the focused game window will be recorded. Switching away finishes the current session."
+        ):
+            values = self.values
+            self.run(
+                "Auto",
+                lambda: watch(
+                    self.pref.home, values, self.controls, lambda k, v: self.messages.put((k, v))
+                ),
+                self.status.setText,
+            )
+
+    def toggle_manual(self):
+        if self.busy == "Manual":
+            self.stop()
+            return
+        data = self.values
+        if not self.confirm(
+            f"Record the entire screen on monitor {data['monitor']} for up to {data['minutes']} minutes? Close private windows first."
+        ):
+            return
+        width, fps = QUALITY[data["manual_quality"]]
+
+        def work():
+            with Store(data["folder"]) as store:
+                return record(
+                    store,
+                    DXCam(fps, data["monitor"]),
+                    self.controls,
+                    width,
+                    fps,
+                    data["minutes"] * 60,
+                    data["input_id"],
+                )
+
+        self.run("Manual", work, self.ready)
+
+    def run(self, name, work, done):
+        if self.task is not None:
+            self.status.setText("Finish the current task first.")
+            return
+        self.busy = name
+        self.controls = Controls(lambda t, s, n: self.messages.put(("progress", (t, s, n))))
+        self.status.setText(f"{name} starting…")
+        self.callback = done
+        self.task = self.executor.submit(work)
+        self.set_busy()
+        self.timer.start(90)
+
+    def set_busy(self):
+        for widget in self.locked:
+            widget.setDisabled(bool(self.busy))
+        for name in ("Game events", "Settings", "Editor", "System"):
+            self.nav[name].setDisabled(bool(self.busy))
+            self.views[name].setDisabled(bool(self.busy))
+        self.events_link.setDisabled(bool(self.busy))
+        self.record.setEnabled(self.busy in ("", "Manual"))
+        self.arm.setEnabled(self.busy in ("", "Auto"))
+        self.arm.setText(" Disable auto capture" if self.busy == "Auto" else " Enable auto capture")
+        self.record.setText(" Stop" if self.busy == "Manual" else " Record")
+        self.finish_button.setVisible(self.busy in ("Manual", "Auto", "Import"))
+        self.finish_button.setEnabled(True)
+        if not self.busy:
+            self.state.setText("STANDBY")
+            self.elapsed.setText("00:00:00")
+
+    def stop(self):
+        self.controls.stop.set()
+        self.finish_button.setEnabled(False)
+        self.status.setText("Finishing local files…")
+
+    def poll(self):
+        while True:
+            try:
+                key, value = self.messages.get_nowait()
+            except Empty:
+                break
+            if key == "progress":
+                seconds, _, events = value
+                if self.busy == "Manual":
+                    self.elapsed.setText(clock(seconds))
+                if not self.controls.stop.is_set():
+                    self.status.setText(f"{self.busy}   ·   {clock(seconds)}   ·   {events} events")
+            elif key == "saved":
+                if value["events"]:
+                    self.status.setText(f"Saved {value['events']} clips")
+                    if self.values["notify"]:
+                        self.tray.showMessage("Game Clip Master", self.status.text())
+                if self.stack.currentWidget() is self.views["Clip library"]:
+                    self.library.refresh()
+            elif key == "waiting":
+                self.state.setText("WAITING FOR GAME")
+                self.status.setText("Switch to an enabled game. No window is being recorded.")
+            else:
+                self.state.setText(f"{key.upper()}   /   {value}")
+        if not self.task.done():
+            return
+        self.timer.stop()
+        task, self.task = self.task, None
+        self.busy = ""
+        self.set_busy()
+        try:
+            self.status.setText("Done")
+            self.callback(task.result())
+        except Exception as exc:
+            self.status.setText(str(exc)[:175])
+            self.log.setPlainText(str(exc))
+
+    def closeEvent(self, event):
+        if self.task is not None:
+            self.stop()
+            self.status.setText("Finalizing. Close again when the job finishes.")
+            event.ignore()
+            return
+        self.tray.hide()
+        self.library.close()
+        self.executor.shutdown(wait=False)
+        event.accept()

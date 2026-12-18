@@ -1,0 +1,96 @@
+"""Opt-in Live Client Data reads for the current player on this PC only."""
+
+import http.client
+import json
+import ssl
+import time
+from urllib.parse import quote
+
+from .media import local_path
+
+STATS = {"kills": "Elimination", "assists": "Assist", "deaths": "Failure"}
+
+
+class LiveClient:
+    def __init__(self, root):
+        # Use the user-selected Riot root only. Never alter the Windows trust store.
+        self.tls = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        self.tls.load_verify_locations(
+            cafile=str(local_path(local_path(root).resolve(strict=True)))
+        )
+        self.player = None
+
+    def _read(self, path):
+        connection = http.client.HTTPSConnection("127.0.0.1", 2999, timeout=0.35, context=self.tls)
+        try:
+            connection.request("GET", "/liveclientdata/" + path)
+            response = connection.getresponse()
+            if response.status != 200:
+                raise ValueError("Local client unavailable")
+            raw = response.read(8193)
+            if len(raw) > 8192:
+                raise ValueError("Unexpected local response")
+            return json.loads(raw)
+        finally:
+            connection.close()
+
+    def scores(self):
+        if self.player is None:
+            name = self._read("activeplayername")
+            if not isinstance(name, str) or not 1 <= len(name) <= 128:
+                raise ValueError("No active player")
+            self.player = quote(name, safe="")
+        scores = self._read("playerscores?riotId=" + self.player)
+        if not isinstance(scores, dict) or any(
+            type(scores.get(k)) is not int or not 0 <= scores[k] <= 10000 for k in STATS
+        ):
+            raise ValueError("Invalid player scores")
+        return {k: scores[k] for k in STATS}
+
+
+class LeagueEvents:
+    """Poll on the analysis worker. Reset the baseline across gaps and score resets."""
+
+    def __init__(self, client, visual, events, notify, clock=time.monotonic):
+        self.client, self.visual, self.events = client, visual, set(events)
+        self.clock, self.notify = clock, notify
+        self.previous = self.connected = None
+        self.next_poll = 0
+        self.last_poll = None
+
+    def status(self, connected):
+        if self.connected != connected:
+            self.connected = connected
+            self.notify("Local scores" if connected else "Visual fallback")
+
+    def score(self, rgb):
+        now = self.clock()
+        if now >= self.next_poll:
+            self.next_poll = now + 0.75
+            try:
+                scores = self.client.scores()
+            except (OSError, ValueError, http.client.HTTPException, RecursionError):
+                self.previous = None
+                self.client.player = None
+                self.next_poll = now + 5
+                self.status(False)
+            else:
+                self.status(True)
+                previous, self.previous = self.previous, scores
+                last, self.last_poll = self.last_poll, now
+                if (
+                    previous is not None
+                    and now - last < 4
+                    and all(scores[k] >= previous[k] for k in STATS)
+                ):
+                    for key, event in STATS.items():
+                        if scores[key] > previous[key] and event in self.events:
+                            return 1.0, event
+        # Victory still comes from visible cues. Do not mistake another player's
+        # on-screen kills for changes to the active player's own scoreboard.
+        if self.connected and "Victory" not in self.events:
+            return 0.0, "no match"
+        score, label = self.visual.score(rgb)
+        if self.connected and label != "Victory":
+            return 0.0, "no match"
+        return score, label

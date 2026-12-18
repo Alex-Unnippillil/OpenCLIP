@@ -1,0 +1,165 @@
+"""Continuous, bounded-duration manual recording. Keep video if audio muxing fails."""
+
+import os
+import subprocess
+import wave
+from contextlib import ExitStack, closing
+from itertools import chain
+from tempfile import TemporaryFile
+
+import numpy as np
+from PIL import Image
+
+from .buffer.encoder import negotiate
+from .capture.audio import AudioTrack
+from .editor import save
+from .media import FFMPEG, probe, run
+
+
+def add_media(store, path, label, source=None):
+    media = probe(path)
+    if not store.session:
+        store.start(source or media.path)
+    key = store.event(0, label, 1.0)
+    store.attach(key, 0, media.duration, media.path)
+    plan = store.folder / "highlights.edl.json"
+    save(
+        plan,
+        {
+            "project": store.session,
+            "aspect_ratio": "16:9",
+            "output_fps": 30,
+            "clips": [{"source": str(media.path), "start": 0, "end": media.duration}],
+        },
+    )
+    return {"session": store.session, "edl": str(plan), "events": 1, "output": str(media.path)}
+
+
+def record(store, source, controls, width, fps, max_seconds, device=None):
+    if not (0 < max_seconds <= 7200 and 1 <= fps <= 120 and width >= 2):
+        raise ValueError("Check recording duration and quality")
+    if device is not None and device < 0:
+        raise ValueError("Select an explicit input device")
+    store.start("Manual recording")
+    video = store.folder / "recording.mkv"
+    sound = store.folder / "input.wav"
+    count = 0
+    track = None
+    with ExitStack() as stack:
+        frames = stack.enter_context(closing(source.frames()))
+        first = next(frames, None)
+        if first is None or controls.stop.is_set():
+            raise InterruptedError("No frames recorded")
+        h, w = first.rgb.shape[:2]
+        width = min(w, width) // 2 * 2
+        height = max(2, round(h * width / w / 2) * 2)
+        codec, flags = negotiate("h264_nvenc", width, height, fps)
+        errors = stack.enter_context(TemporaryFile())
+        args = [
+            *FFMPEG,
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgb24",
+            "-video_size",
+            f"{width}x{height}",
+            "-framerate",
+            str(fps),
+            "-i",
+            "pipe:0",
+            "-an",
+            *flags,
+            str(video),
+        ]
+        proc = subprocess.Popen(
+            args,
+            stdin=subprocess.PIPE,
+            stderr=errors,
+            creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
+            start_new_session=os.name != "nt",
+        )
+        try:
+            if device is not None:
+                writer = stack.enter_context(wave.open(str(sound), "wb"))
+                writer.setparams((1, 2, AudioTrack.rate, 0, "NONE", "not compressed"))
+                track = stack.enter_context(AudioTrack(device, 6))
+                audio_pos = 0
+            previous = None
+            try:
+                for frame in chain([first], frames):
+                    if frame.time >= max_seconds or controls.stop.is_set():
+                        break
+                    index = round(frame.time * fps)
+                    if index < count:
+                        continue
+                    if index - count > fps * 2:
+                        raise RuntimeError("Encoding fell behind. Reduce manual quality.")
+                    rgb = frame.rgb
+                    if rgb.shape[:2] != (height, width):
+                        rgb = np.asarray(
+                            Image.fromarray(rgb).resize((width, height), Image.Resampling.BILINEAR)
+                        )
+                    current = memoryview(np.ascontiguousarray(rgb)).cast("B")
+                    while count < index:
+                        proc.stdin.write(previous if previous is not None else current)
+                        count += 1
+                    proc.stdin.write(current)
+                    previous = current
+                    count += 1
+                    if track and track.count - audio_pos >= track.rate:
+                        end = track.count
+                        writer.writeframesraw(track.samples(audio_pos, end))
+                        audio_pos = end
+                    if count == 1 or count % max(1, fps // 4) == 0:
+                        controls.report(count / fps, 0, 0)
+            except KeyboardInterrupt:
+                pass
+            if track:
+                writer.writeframesraw(track.samples(audio_pos, track.count))
+            proc.stdin.close()
+            if proc.wait(timeout=45):
+                errors.seek(0)
+                raise RuntimeError(errors.read().decode(errors="replace")[-1000:])
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+            if not proc.stdin.closed:
+                proc.stdin.close()
+    if not count:
+        raise InterruptedError("No frames recorded")
+    if track and track.count:
+        muxed = store.folder / "recording-audio.mkv"
+        run(
+            [
+                *FFMPEG,
+                "-i",
+                str(video),
+                "-i",
+                str(sound),
+                "-map",
+                "0:v",
+                "-map",
+                "1:a",
+                "-c:v",
+                "copy",
+                "-c:a",
+                "aac",
+                "-af",
+                "apad",
+                "-shortest",
+                str(muxed),
+            ],
+            3600,
+        )
+        probe(muxed)
+        muxed.replace(video)
+    if track:
+        sound.unlink()
+    result = add_media(store, video, "Recording")
+    store.exported(store.session, video)
+    return result | {
+        "encoder": codec,
+        "captured_seconds": count / fps,
+        "audio_warnings": track.overflows if track else 0,
+    }

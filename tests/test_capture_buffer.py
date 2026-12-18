@@ -29,7 +29,10 @@ def test_windows_adapters_release_native_handles(monkeypatch):
 
     class Capture:
         def __init__(self, **kwargs):
-            assert kwargs["monitor_index"] == 1
+            if kwargs["window_hwnd"] is not None:
+                assert kwargs["window_hwnd"] == 42 and kwargs["monitor_index"] is None
+            else:
+                assert kwargs["monitor_index"] == 1
 
         def event(self, handler):
             setattr(self, handler.__name__, handler)
@@ -44,7 +47,9 @@ def test_windows_adapters_release_native_handles(monkeypatch):
     monkeypatch.setitem(sys.modules, "windows_capture", SimpleNamespace(WindowsCapture=Capture))
     with WindowsCapture().source() as read:
         assert read().tolist() == [[[3, 2, 1]]]
-    assert stopped == ["dx", "wgc"]
+    with WindowsCapture(window=42, guard=lambda: True).source() as read:
+        assert read().tolist() == [[[3, 2, 1]]]
+    assert stopped == ["dx", "wgc", "wgc"]
 
 
 def test_ring_rollover_exact_windows(tmp_path):

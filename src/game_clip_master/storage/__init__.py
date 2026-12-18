@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS exports(
 );
 CREATE INDEX IF NOT EXISTS events_session ON events(session_id,time);
 CREATE INDEX IF NOT EXISTS exports_project ON exports(project);
+CREATE TABLE IF NOT EXISTS archived(session_id TEXT PRIMARY KEY REFERENCES sessions(id));
 """
 
 
@@ -85,6 +86,42 @@ class Store:
             ),
             "exports": query("SELECT created_utc,path FROM exports WHERE project=? ORDER BY id"),
         }
+
+    def library(self, archived=False):
+        rows = self.db.execute(
+            """
+          SELECT s.id, s.started_utc, s.source, e.label, e.path, e.start, e.end, e.id,
+                 (SELECT path FROM exports WHERE project=s.id ORDER BY id DESC LIMIT 1)
+          FROM events e JOIN sessions s ON e.session_id=s.id
+          LEFT JOIN archived a ON a.session_id=s.id
+          WHERE s.status='finished' AND e.path IS NOT NULL AND (a.session_id IS NOT NULL)=?
+          ORDER BY s.started_utc DESC, e.id DESC""",
+            (int(archived),),
+        )
+        return [
+            dict(
+                session=sid,
+                started=date,
+                source=source,
+                label=label,
+                path=path,
+                duration=end - start,
+                event=event,
+                latest=latest,
+                offset=0 if Path(path).parent == self.root / "sessions" / sid else start,
+                edl=self.root / "sessions" / sid / "highlights.edl.json",
+            )
+            for sid, date, source, label, path, start, end, event, latest in rows
+        ]
+
+    def archive(self, session_ids, archive=True):
+        sql = (
+            "INSERT OR IGNORE INTO archived VALUES(?)"
+            if archive
+            else "DELETE FROM archived WHERE session_id=?"
+        )
+        with self.db:
+            self.db.executemany(sql, ((sid,) for sid in session_ids))
 
     def score(self, sample, label, decision):
         self.db.execute(

@@ -10,9 +10,9 @@ $helpers = Join-Path $kit 'tools'
 [void](New-Item -Path $helpers -ItemType Directory)
 Push-Location (Split-Path -Parent $PSScriptRoot)
 try {
-    python -m pip wheel --wheel-dir $wheels '.[capture-win,inspect,openvino]'
+    python -m pip wheel --wheel-dir $wheels '.[capture-win,inspect,openvino,desktop]'
     if ($LASTEXITCODE -ne 0) { throw 'Failed to build offline wheels.' }
-    Copy-Item -LiteralPath 'Game-Clip-Master.cmd','README.md' -Destination $kit
+    Copy-Item -LiteralPath 'Game-Clip-Master.cmd','README.md','LICENSE','NOTICE' -Destination $kit
     Copy-Item -LiteralPath 'docs' -Destination $kit -Recurse
     foreach ($file in @('Install-Offline.ps1','Inventory.ps1','Inspect-LegionGamingAI.ps1',
                           'Inspect-LegionModels.ps1','inspect_onnx.py','Scan-StudioRecording.ps1','doctor.py')) {

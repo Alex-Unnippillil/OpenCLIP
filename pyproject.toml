@@ -4,7 +4,9 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "game-clip-master"
-version = "0.2.0"
+version = "0.3.0"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
 description = "Local capture, gameplay highlight detection and editing"
 readme = "README.md"
 requires-python = ">=3.11,<3.14"
@@ -15,6 +17,15 @@ game-clip-master = "game_clip_master.cli:main"
 gcm = "game_clip_master.cli:main"
 
 [project.optional-dependencies]
+desktop = [
+  "PySide6-Essentials>=6.8,<7",
+  "psutil>=6,<8",
+  "winrt-runtime>=4,<5; sys_platform == 'win32'",
+  "winrt-Windows.Media.Ocr; sys_platform == 'win32'",
+  "winrt-Windows.Graphics.Imaging; sys_platform == 'win32'",
+  "winrt-Windows.Globalization; sys_platform == 'win32'",
+  "winrt-Windows.Storage.Streams; sys_platform == 'win32'",
+]
 cuda = [
   "torch==2.15.0+cu132,<2.16",
   "torchvision==0.29.2+cu132",

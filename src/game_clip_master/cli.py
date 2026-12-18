@@ -17,6 +17,7 @@ from .editor.render import render
 from .fusion import Scorer
 from .pipeline import Session, Settings
 from .storage import Store
+from .styles import STYLES
 from .vision import Analyzer, Hud, Motion
 from .vision.clap import from_record
 from .vision.models import MODELS, VISION, inventory, prepare, resolve
@@ -34,6 +35,10 @@ def parser():
         "--probe-encoders", action="store_true", help="Try each encoder on synthetic 1080p30 frames"
     )
     desktop = commands.add_parser("desktop", help="Open the local replay and editing window")
+    desktop.add_argument("--classic", action="store_true", help="Use the classic Tk controls")
+    games = commands.add_parser(
+        "games", help="Show the current executable matches and event settings"
+    )
     history = commands.add_parser("history", help="List recent local sessions and exports")
     history.add_argument("--limit", type=int, default=50)
     history.add_argument(
@@ -56,6 +61,7 @@ def parser():
     edit.add_argument("edl", type=Path)
     edit.add_argument("output", type=Path)
     edit.add_argument("--short-side", type=int, default=1080)
+    edit.add_argument("--style", choices=STYLES, default="Auto")
     file = commands.add_parser("scan-file", help="Score an existing recording and write an EDL")
     file.add_argument("source", type=Path)
     file.add_argument("--audio", action="store_true", help="Use synchronized RMS audio energy")
@@ -68,7 +74,7 @@ def parser():
     live.add_argument("--duration", type=float, help="Stop automatically after this many seconds")
     live.add_argument("--audio-device", type=int, help="Optional explicit sounddevice input index")
     live.add_argument("--hotkey", action="store_true", help="Ctrl+Alt+F8 marks the current moment")
-    for sub in (file, live, edit, desktop, history, models, provision, export, health):
+    for sub in (file, live, edit, desktop, history, models, provision, export, health, games):
         sub.add_argument("--home", type=Path, default=HOME, help="Session and database directory")
     for sub in (file, live):
         sub.add_argument("--vision", choices=["motion", *VISION, "openvino"], default="motion")
@@ -120,6 +126,20 @@ def parser():
 
 
 def execute(args, controls=None):
+    if args.command == "games":
+        from .games import GAMES
+        from .workbench import Preferences
+
+        settings = Preferences(args.home).data["games"]
+        return {
+            key: {
+                "name": game.name,
+                "exe": settings[key]["path"] or game.exe,
+                "enabled": settings[key]["enabled"],
+                "events": settings[key]["events"],
+            }
+            for key, game in GAMES.items()
+        }
     if args.command == "doctor":
         return doctor.report(args.probe_encoders) | {"models": inventory(args.home)}
     if args.command == "models":
@@ -137,7 +157,7 @@ def execute(args, controls=None):
         return {"bundle": str(args.directory)}
     if args.command == "render-edl":
         with Store(args.home) as store:
-            project = render(args.edl, args.output, args.short_side)
+            project = render(args.edl, args.output, args.short_side, args.style)
             store.exported(project, args.output)
             return {"project": project, "output": str(args.output.resolve())}
 
@@ -198,7 +218,10 @@ def main(argv=None):
     args = parser().parse_args(argv)
     try:
         if args.command == "desktop":
-            from .desktop import launch
+            if args.classic:
+                from .desktop import launch
+            else:
+                from .ui import launch
 
             launch(args.home)
             return 0

@@ -64,3 +64,4 @@ exports/
 *.zip
 *.exe
 *.dll
+preferences.json

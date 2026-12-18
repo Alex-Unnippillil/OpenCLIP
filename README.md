@@ -16,11 +16,14 @@ The offline kit includes the engine, desktop, Windows capture, OpenVINO and diag
 
 Double-click **Game-Clip-Master.cmd** or run `.\.venv-gcm\Scripts\gcm.exe desktop`.
 
-1. Choose **Capture** and browse to a local recording. Enter a mark inside it in seconds. Use **Scan recording**. The default motion heuristic needs no model or account.
-2. In **Review & export**, pick a clip, preview its first frame, adjust the in and out points in seconds and click **Apply trim**. Reorder or remove clips, choose 16:9 or 9:16 and export a new MP4. **Save a copy** saves an editable JSON timeline.
-3. **Sessions** reopens the original scan. Each export also saves the edited list in the local `edits` folder. **System** shows the last scan result, session details, device checks, model verification or input device IDs.
+### Make your first clip
 
-For live use, select the monitor (numbered from zero), then **Start replay**, **Mark now** and **Stop**. Enable Ctrl+Alt+F8 before starting to mark a moment without switching windows. Capture includes the entire monitor. Leave the live audio ID empty for silent capture. A selected input can be a microphone. The audio scoring switch controls detection. Existing file audio is preserved during export regardless of that switch.
+1. Choose **Import video → Edit full recording**. In **Editor**, enter in and out points in seconds, press **Apply**, pick a style and export a new MP4. The original stays in place. Select **Save a copy** for an editable timeline.
+2. Open **Game events** and choose your game and events. **Customize** lets you match a specific executable, change text cues or opt into League's local player scores. See [all eight game profiles and their limits](docs/compatibility.md). These presets need live gameplay validation.
+3. Choose **Capture → Enable auto capture** and switch to a checked game. Automatic highlights use the focused game window. **Ctrl+Alt+F8** marks a moment. Switching away finalizes that session. Press **Stop** to disarm. Review your results in **Clip library**.
+4. For a continuous recording, press **Record** under **Manual recording**. This records the entire selected monitor until stopped or the time limit is reached. Audio starts off. Confirm the optional input under **Settings** before recording.
+
+The native Qt desktop works without a model download. Its default detector reads visible announcements with local Windows OCR. For the classic Tk controls and whole-monitor replay use **System → Advanced tools** or `gcm.exe desktop --classic`.
 
 | Goal | Guide or command |
 | --- | --- |
@@ -37,7 +40,11 @@ Studio and Game Clip Master use separate Python environments. The optional Power
 
 [Lenovo support](https://pcsupport.lenovo.com/ca/en/solutions/ht517560-legion-space) describes automatic highlight and victory capture, style choices, adjustable duration, a library and manual recording. [US11007445B2](https://patents.google.com/patent/US11007445B2/en) describes techniques for curating game clips, including signals that can inform what to save or surface. The patent supplies context. Neither source establishes which model, runtime, device or algorithm a particular Legion Space release uses.
 
-This is an original reference implementation. Its prompts, scoring equation, FFmpeg design and OpenVINO routing are independent engineering choices. No Lenovo binaries, checkpoints, private interfaces, gameplay or account credentials are distributed. There is no claim of OEM parity. Model and source licenses still apply. This repository currently has no project license file.
+This is an original reference implementation. Its prompts, scoring equation, FFmpeg design and OpenVINO routing are independent engineering choices. No Lenovo binaries, checkpoints, private interfaces, gameplay or account credentials are distributed. There is no claim of OEM parity. Model and source licenses still apply.
+
+### Open-source license
+
+The original Game Clip Master code, tests, tools and documentation are under the [Apache License 2.0](LICENSE), including its Section 3 patent grant. See [NOTICE](NOTICE) for scope. The existing Gaming Studio and its workflow are excluded. Third-party dependencies, game assets and model weights retain their own terms.
 
 In PowerShell use `gcm.exe` or `game-clip-master` when the engine environment is active. PowerShell reserves the short name `gcm` for `Get-Command`. The examples use the executable path directly.
 
@@ -62,7 +69,7 @@ $gcm = ".\.venv-gcm\Scripts\gcm.exe"
 & $gcm doctor
 ```
 
-This installs the model-free path, Windows capture, ONNX inspection and test tools. For the RTX 5080 and Intel AI Boost path, run `.\tools\Install-GCM.ps1 -Cuda -OpenVINO -Dev` in the same checkout. The installer provisions PyTorch from the official cu132 index **before** OpenCLIP. [Full installation and driver checks](docs/windows.md) explain what to do if a prerequisite fails.
+This installs the native desktop, model-free path, Windows capture, ONNX inspection and test tools. For the RTX 5080 and Intel AI Boost path, run `.\tools\Install-GCM.ps1 -Cuda -OpenVINO -Dev` in the same checkout. The installer provisions PyTorch from the official cu132 index **before** OpenCLIP. [Full installation and driver checks](docs/windows.md) explain what to do if a prerequisite fails.
 
 ### Run a reproducible offline check
 
@@ -118,4 +125,4 @@ Local session data defaults to `%LOCALAPPDATA%\GameClipMaster`. It contains `cli
 .\tests\windows-smoke.ps1
 ```
 
-The CPU tests generate media at runtime, use mock embeddings and exercise a tiny local OpenVINO graph when that extra is installed. Windows and Ubuntu CI also exercise Tk through scan, preview, trim, export and reopen. Windows runs the PowerShell collectors against a synthetic folder and tests the offline kit in a separate environment. The Tk test skips on Linux without a display. Tests require no Lenovo installation, graphics card, account login or model download. See [synthetic model tests](docs/windows.md#optional-real-model-smoke-test) for a separate CPU integration check.
+The CPU tests generate media at runtime, use mock embeddings and exercise a tiny local OpenVINO graph when that extra is installed. Windows and Ubuntu CI exercise the native Qt and classic Tk desktops, synthetic game events, manual capture, local OCR where available, all eight export styles and reversible archiving. Windows runs the PowerShell collectors against a synthetic folder and tests the offline kit in a separate environment. The Tk test skips on Linux without a display. Tests require no Lenovo installation, graphics card, account login or model download. See [synthetic model tests](docs/windows.md#optional-real-model-smoke-test) for a separate CPU integration check.

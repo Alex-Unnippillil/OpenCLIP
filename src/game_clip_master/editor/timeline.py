@@ -4,6 +4,7 @@ import subprocess
 from pathlib import Path
 
 from ..media import FFMPEG, LOCAL, local_path
+from ..styles import grade
 from . import load, save, validate
 
 
@@ -39,7 +40,7 @@ class Timeline:
         save(path, self.plan | {"aspect_ratio": ratio, "output_fps": int(fps)})
 
 
-def preview(clip):
+def preview(clip, style="Auto"):
     """Return a bounded PNG of the first visible frame, never launch the input."""
     source = local_path(clip["source"])
     result = subprocess.run(
@@ -55,7 +56,8 @@ def preview(clip):
             "-frames:v",
             "1",
             "-vf",
-            "scale=320:180:force_original_aspect_ratio=decrease,pad=320:180:(ow-iw)/2:(oh-ih)/2",
+            "scale=320:180:force_original_aspect_ratio=decrease,pad=320:180:(ow-iw)/2:(oh-ih)/2"
+            + grade(style),
             "-c:v",
             "png",
             "-f",

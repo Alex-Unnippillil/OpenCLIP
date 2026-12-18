@@ -6,10 +6,11 @@ from threading import Event
 
 
 class Controls:
-    def __init__(self, progress=None):
+    def __init__(self, progress=None, guard=None):
         self.stop = Event()
         self.mark = Event()
         self.progress = progress
+        self.guard = guard
 
     def report(self, seconds, scores, events):
         if self.progress:

@@ -55,7 +55,7 @@ class AudioTrack:
             ):
                 self.blocks.popleft()
 
-    def _samples(self, first, last):
+    def samples(self, first, last):
         with self.lock:
             blocks = list(self.blocks)
         pcm = bytearray((last - first) * 2)
@@ -70,11 +70,11 @@ class AudioTrack:
             last = self.count
         if not last:
             return None
-        pcm = self._samples(max(0, last - round(seconds * self.rate)), last)
+        pcm = self.samples(max(0, last - round(seconds * self.rate)), last)
         return np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768
 
     def save(self, path, start, end):
-        pcm = self._samples(round(start * self.rate), round(end * self.rate))
+        pcm = self.samples(round(start * self.rate), round(end * self.rate))
         with wave.open(str(path), "wb") as out:
             out.setparams((1, 2, self.rate, 0, "NONE", "not compressed"))
             out.writeframes(pcm)

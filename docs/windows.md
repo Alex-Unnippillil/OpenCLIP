@@ -11,6 +11,8 @@ For the model-free desktop or an already exported OpenVINO bundle, use the **Gam
 .\Game-Clip-Master.cmd
 ```
 
+Choose **Import video** to try the editor immediately. Use the [game setup guide](compatibility.md) to test automatic highlights. The kit includes the native Qt desktop and Windows OCR bindings. An installed Windows OCR language is required for text detection.
+
 The installer checks each wheel against the included SHA-256 manifest and installs with `--no-index`. The manifest detects damage. Verify the artifact source before use. If PowerShell blocks downloaded scripts, follow the machine's script policy. A Git checkout is another installation route. The kit contains no gameplay, models or GPU drivers. For optional PyTorch features, use the source installer in a separate folder.
 
 To build your own kit on Windows x64 with Python 3.12 on PATH, run `.\tools\Build-OfflineKit.ps1 -Destination C:\Temp\GCM-offline` from a source checkout with package index access. The destination must be new.
@@ -53,7 +55,7 @@ py -3.12 -m venv .venv-gcm
 $py = ".\.venv-gcm\Scripts\python.exe"
 & $py -m pip install --index-url https://download.pytorch.org/whl/cu132 "torch==2.15.0+cu132" "torchvision==0.29.2+cu132"
 if ($LASTEXITCODE -ne 0) { throw "CUDA wheel install failed" }
-& $py -m pip install -e ".[cuda,capture-win,dev,inspect,openvino]"
+& $py -m pip install -e ".[cuda,capture-win,desktop,dev,inspect,openvino]"
 & $py -m pip check
 $gcm = ".\.venv-gcm\Scripts\gcm.exe"
 & $gcm doctor --require-target

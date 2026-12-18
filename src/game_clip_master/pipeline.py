@@ -126,7 +126,7 @@ class Session:
             raise ValueError("Duration must be positive")
         if max_width < 2 or fps < self.config.sample_fps:
             raise ValueError("Capture FPS must cover the sampling rate and width must be >= 2")
-        self.store.start(type(source).__name__)
+        self.store.start(getattr(source, "title", type(source).__name__))
         skipped = repeated = stale = 0
         pending = None
         next_sample = 0.0
@@ -171,6 +171,8 @@ class Session:
                         duration is not None and frame.time >= duration
                     ):
                         break
+                    if self.controls.guard and not self.controls.guard():
+                        break
                     index = round(frame.time * fps)
                     if index < ring.frames:
                         continue
@@ -183,6 +185,8 @@ class Session:
                         rgb = np.asarray(
                             Image.fromarray(rgb).resize(size, Image.Resampling.BILINEAR)
                         )
+                    if not ring.frames:
+                        previous = rgb
                     # A late read fills missed CFR slots with the last visible frame.
                     while ring.frames < index:
                         ring.push(previous)

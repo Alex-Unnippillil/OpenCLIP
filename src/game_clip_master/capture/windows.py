@@ -11,6 +11,8 @@ from . import Frame
 
 
 class Live:
+    guard = None
+
     def __init__(self, fps=30, monitor=0):
         if not 1 <= fps <= 120 or monitor < 0:
             raise ValueError("Capture FPS must be 1–120 and monitor must be non-negative")
@@ -24,6 +26,8 @@ class Live:
             deadline = time.monotonic() + 10
             start = None
             while True:
+                if self.guard and not self.guard():
+                    return
                 rgb = read()
                 now = time.monotonic()
                 if rgb is None:
@@ -57,12 +61,28 @@ class DXCam(Live):
 
 
 class WindowsCapture(Live):
+    def __init__(self, fps=30, monitor=0, *, window=None, guard=None):
+        super().__init__(fps, monitor)
+        self.window, self.guard = window, guard
+
+    def frames(self):
+        if self.guard and not self.guard():
+            return
+        from contextlib import closing
+
+        with closing(super().frames()) as frames:
+            for frame in frames:
+                if self.guard and not self.guard():
+                    return
+                yield frame
+
     @contextmanager
     def source(self):
         from windows_capture import WindowsCapture as Capture
 
         capture = Capture(
-            monitor_index=self.monitor + 1,
+            monitor_index=None if self.window else self.monitor + 1,
+            window_hwnd=self.window,
             cursor_capture=False,
             minimum_update_interval=1000 // self.fps,
         )
@@ -81,6 +101,8 @@ class WindowsCapture(Live):
 
         def read():
             if closed.is_set():
+                if self.window and self.guard and not self.guard():
+                    return latest
                 raise RuntimeError("Windows graphics capture closed")
             return latest
 
