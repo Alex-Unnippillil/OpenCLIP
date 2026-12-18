@@ -69,6 +69,12 @@ def parser():
     subtitles = commands.add_parser("subtitles", help="Export timed captions to SRT or ASS")
     subtitles.add_argument("edl", type=Path)
     subtitles.add_argument("output", type=Path)
+    speech = commands.add_parser("prepare-speech", help="Download and verify Whisper Tiny English")
+    transcript = commands.add_parser(
+        "transcribe", help="Fill cuts without captions in a new edit list"
+    )
+    transcript.add_argument("edl", type=Path)
+    transcript.add_argument("output", type=Path)
     legion = commands.add_parser("import-legion", help="Import local videoInfo.json events")
     legion.add_argument("metadata", type=Path)
     legion.add_argument("folder", type=Path)
@@ -99,6 +105,8 @@ def parser():
         file,
         live,
         edit,
+        speech,
+        transcript,
         desktop,
         history,
         models,
@@ -158,6 +166,23 @@ def parser():
 
 
 def execute(args, controls=None):
+    if args.command == "prepare-speech":
+        from .editor.speech import prepare as prepare_speech
+
+        return prepare_speech(args.home)
+    if args.command == "transcribe":
+        from .editor import save
+        from .editor.speech import transcribe
+        from .editor.timeline import Timeline
+        from .media import local_path
+
+        path = local_path(args.output)
+        if path.suffix.lower() != ".json" or path.exists():
+            raise ValueError("Choose a new .json edit list for the captions.")
+        timeline = Timeline(args.edl)
+        clips, count = transcribe(timeline.clips, args.home, controls)
+        save(path, timeline.plan | {"clips": clips})
+        return {"added": count, "edl": str(path.resolve())}
     if args.command == "subtitles":
         from .editor import load
         from .editor.captions import write_subtitles

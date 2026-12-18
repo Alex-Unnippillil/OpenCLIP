@@ -12,7 +12,8 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
 )
 
-from ..editor.captions import from_markers, replace_line, sequence, write_subtitles
+from ..editor import validate
+from ..editor.captions import from_markers, match_reel, replace_line, sequence, write_subtitles
 from .playback import timecode
 from .widgets import box, button, panel, row, text
 
@@ -96,6 +97,19 @@ class Captions(QDialog):
         heading.addStretch()
         self.labels = button(heading, "Use event labels", self.use_labels, "compact")
         self.labels.setToolTip("Add a short title to each labeled cut without a visible caption")
+        self.speech = button(heading, "Transcribe", self.transcribe, "compact", "bolt")
+        self.speech.setToolTip("Recognize English audio locally with Whisper")
+        find = row(form, 7)
+        self.search = QLineEdit()
+        self.search.setClearButtonEnabled(True)
+        self.search.setPlaceholderText("Find words in captions")
+        self.search.setAccessibleName("Search captions")
+        find.addWidget(self.search, 1)
+        self.reel = button(find, "Cut to matches", self.make_reel, "compact")
+        self.reel.setToolTip(
+            "Keep matching moments and one second of context on each side. Ctrl+Z restores the timeline."
+        )
+        self.search.textChanged.connect(lambda: self.rebuild())
         self.summary = text(form, "", "mint", True)
         self.lines = QListWidget()
         self.lines.setAccessibleName("Subtitles in export order")
@@ -121,7 +135,9 @@ class Captions(QDialog):
 
     def rebuild(self, index=0):
         self.lines.clear()
-        self.cues = list(sequence(self.clips))
+        query = self.search.text().strip().casefold()
+        all_lines = list(sequence(self.clips))
+        self.cues = [line for line in all_lines if query in line.text.casefold()]
         for cue in self.cues:
             entry = QListWidgetItem(
                 f"{clock(cue.start)}  –  {clock(cue.end)}     /     Cut {cue.cut + 1:02}     ·     {cue.text}"
@@ -132,11 +148,18 @@ class Captions(QDialog):
         if active:
             self.lines.setCurrentRow(min(index, len(self.cues) - 1))
         else:
-            item = QListWidgetItem("Add text at the playhead or start with the event labels.")
+            item = QListWidgetItem(
+                "No matching captions."
+                if query
+                else "Transcribe speech, add text at the playhead or use the event labels."
+            )
             item.setFlags(Qt.ItemFlag.NoItemFlags)
             self.lines.addItem(item)
         self.labels.setEnabled(any(c.get("label") and not any(sequence([c])) for c in self.clips))
-        for widget in (self.srt, self.ass, self.remove, self.update_line, self.seek):
+        for widget in (self.srt, self.ass):
+            widget.setEnabled(bool(all_lines))
+        self.reel.setEnabled(bool(query) and active)
+        for widget in (self.remove, self.update_line, self.seek):
             widget.setEnabled(active)
         position = self.position / 1000 - self.clips[self.selected]["start"]
         self.summary.setText(
@@ -151,6 +174,45 @@ class Captions(QDialog):
             )
             + " Save SRT or ASS to create a separate file. Apply to keep edits in this project."
         )
+
+        if query:
+            self.summary.setText(f"{len(self.cues)} of {len(all_lines)} lines match")
+            self.note.setText(
+                "Cut to matches keeps one second on each side and merges overlaps. Undo restores the timeline. Save SRT or ASS always writes the complete track."
+            )
+
+    def transcribe(self):
+        from .speech import SpeechDialog
+
+        dialog = SpeechDialog(self)
+        if dialog.exec():
+            self.clips = dialog.clips
+            self.search.clear()
+            self.rebuild()
+            self.note.setText(
+                f"Whisper drafted {dialog.count} lines. Check the wording and timestamps, then apply captions to keep them."
+            )
+        dialog.deleteLater()
+
+    def make_reel(self):
+        timeline = self.editor.timeline
+        try:
+            clips = match_reel(self.clips, self.search.text(), self.editor.fps.currentData())
+            if not clips:
+                return
+            validate(timeline.plan | {"clips": clips})
+            # Keep the transcript available when undoing the new reel.
+            timeline.set_captions(self.selected, self.clips)
+        except ValueError as exc:
+            self.note.setText(str(exc)[:150])
+            return
+        timeline.record(self.selected)
+        timeline.plan["clips"] = clips
+        self.editor.rebuild(0)
+        self.editor.app.status.setText(
+            f"Kept {len(clips)} matching cuts. Press Ctrl+Z to restore the previous sequence."
+        )
+        self.accept()
 
     def edit(self, add=False):
         if add:
@@ -173,6 +235,7 @@ class Captions(QDialog):
         dialog = EditLine(self, cut, line, position)
         if dialog.exec():
             self.clips[cut] = dialog.updated
+            self.search.clear()
             self.rebuild(max(0, self.lines.currentRow()))
             if add:
                 self.lines.setCurrentRow(
@@ -197,6 +260,7 @@ class Captions(QDialog):
         self.rebuild(current)
 
     def use_labels(self):
+        self.search.clear()
         self.clips = from_markers(self.clips)
         self.rebuild()
 
@@ -226,7 +290,7 @@ class Captions(QDialog):
             self.note.setText(str(exc)[:135])
             return
         self.editor.rebuild(cut, position)
-        count = len(self.cues)
+        count = sum(1 for _ in sequence(self.clips))
         self.editor.app.status.setText(
             f"Caption track applied   ·   {count} line{'s' if count != 1 else ''}"
         )

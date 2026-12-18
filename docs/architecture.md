@@ -51,4 +51,8 @@ The [schema](../src/game_clip_master/editor/edl.schema.json) describes an ordere
 }
 ```
 
-Time ranges include the start and exclude the end, in seconds. Allow at least one output frame. Landscape output fits and pads to preserve the full image. Portrait output center-crops. Mixed audio timelines fill silent inputs with silence. The default short side is 1080. Choose `--short-side 720` for smaller exports. Both modes render SDR H.264 with optional AAC audio. Original recordings remain untouched.
+Time ranges include the start and exclude the end, in seconds. Allow at least one output frame. Landscape output fits and pads to preserve the full image. Portrait output defaults to a center crop. Use `--portrait-fit fit` to keep the entire picture over a blurred background. The default short side is 1080. Choose `--short-side 720` for smaller exports.
+
+The MP4 renderer probes an encoder at the final size and frame rate, then uses the same encoder for every cut. The default is H.264 with NVENC first and CPU fallback. HEVC and AV1 stay in their chosen codec on fallback. Intermediate files use uncompressed audio and explicit cut durations. The final pass copies video, encodes AAC once for sources with sound and muxes a selectable text track when enabled. Mixed timelines pad missing audio with silence. Original recordings remain untouched.
+
+Each caption stores start and end seconds on the source clock for its own cut. Playback, transcript search, MP4, SRT and ASS all project these intervals onto the trimmed sequence. The optional English Whisper worker decodes local audio to 16 kHz mono in 26-second windows with up to one second of context at either end. Word midpoints determine window ownership. Caption matching is a case-insensitive substring search within each line. It uses the recognized or edited text, independently of visual similarity scores.

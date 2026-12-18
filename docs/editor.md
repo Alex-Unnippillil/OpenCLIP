@@ -39,6 +39,32 @@ In the demo, select **Editor → Captions → Use event labels**. The editor add
 - **Save SRT** writes plain subtitles with millisecond times. **Save ASS** writes styled subtitles with centisecond times. Both use the current sequence order and trim. Choose a fresh filename. The files remain separate even if you cancel the dialog.
 - MP4 exports include a selectable text track when captions are present. Turn it off under **MP4 settings** to omit text from the video. Players choose the appearance and whether to display the track. Some sharing services discard it. Review text before sharing and keep drafts private.
 
+### Transcribe and cut to matches
+
+For an English recording with speech, close the desktop and run this one-time setup in PowerShell from the installed folder.
+
+```powershell
+.\tools\Enable-Captions.ps1
+```
+
+This downloads the optional speech packages and [Whisper Tiny English](https://huggingface.co/Systran/faster-whisper-tiny.en) files (78 MB). The app verifies the four file hashes at load time. Transcription runs locally on the CPU. The standard kit works without this download. The speech detector uses CPU ONNX Runtime. If your existing environment uses a different ONNX Runtime package, keep that installation and use a fresh kit folder for captions.
+
+1. Reopen the editor, import a recording with voice audio and select **Captions → Transcribe**. The flight demo contains tones, so use **Use event labels** to try search on that demo.
+2. Choose **Cuts without captions** to preserve existing visible text. **Current cut** replaces visible text on just that cut if speech is found. Stop waits for the current segment and discards partial work.
+3. Double-click a line to correct words and times. Game sound, overlapping voices and names can confuse recognition. **Apply captions** keeps the reviewed transcript. Canceling the review discards the edits.
+4. Search for a word such as `victory`. Search ignores case and matches text within one line. Use **Apply and jump** to review a match or **Cut to matches** to keep the matching moments. The latter keeps up to one second of context on each side, merges overlapping windows within a cut and preserves sequence order. **Ctrl+Z** restores the full captioned sequence. You can undo the transcript as a separate edit.
+
+![Caption review, local transcription and phrase search](screens/captions.png)
+
+Use the command line to fill blank cuts in a separate file. Input paths are resolved relative to the original edit list.
+
+```powershell
+.\.venv-gcm\Scripts\gcm.exe transcribe .\game.edl.json .\captioned.edl.json
+.\.venv-gcm\Scripts\gcm.exe subtitles .\captioned.edl.json .\match.srt
+```
+
+From a source checkout, you can check the full workflow offline with `tests/speech_smoke.py --home PATH` using the installed Python environment, a prepared speech model and an FFmpeg build with the flite voice filter. It generates spoken test audio, transcribes it in the desktop, searches for “flag”, makes a short reel, reopens the draft and verifies the exported audio, picture, text and source hash.
+
 ## Export settings
 
 Select the **H.264 · Auto** button next to **Export MP4** to change the codec, encoder or vertical layout. The button shows the current choices. Save a copy or reopen a draft to reuse them.

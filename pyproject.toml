@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "game-clip-master"
-version = "0.5.0"
+version = "0.6.0"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 description = "Local capture, gameplay highlight detection and editing"
