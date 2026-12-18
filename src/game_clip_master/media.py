@@ -38,6 +38,7 @@ class Media:
     height: int
     duration: float
     audio: bool
+    codec: str = ""
 
 
 def run(args, timeout=600):
@@ -80,6 +81,7 @@ def probe(source: Path) -> Media:
         video["height"],
         duration,
         any(s["codec_type"] == "audio" for s in streams),
+        video.get("codec_name", ""),
     )
 
 

@@ -29,6 +29,8 @@ Double-click **Game-Clip-Master.cmd** or run `.\.venv-gcm\Scripts\gcm.exe deskto
 | Use timestamps from a recording | **Import video** accepts [Legion-style JSON](docs/editor.md#bring-in-legion-events) |
 | Direct an anime sequence | **Editor → AI director** offers editable shots, optional local Ollama suggestions and [Wan VACE generation](docs/editor.md#local-generation-setup) |
 | Recover an edit | **Editor → Drafts** |
+| Export H.264, HEVC or AV1 with NVENC or CPU | [MP4 settings](docs/editor.md#export-settings) next to **Export MP4** |
+| Keep the entire HUD in a vertical clip | **MP4 settings → 9:16 → Full frame with blurred background** |
 
 ### Make your first clip
 

@@ -13,6 +13,7 @@ from . import doctor
 from .buffer.encoder import NVENC
 from .capture.file import VideoFile
 from .capture.windows import DXCam, WindowsCapture
+from .editor.encoding import CODECS, DEVICES, PORTRAIT
 from .editor.render import render
 from .fusion import Scorer
 from .pipeline import Session, Settings
@@ -62,6 +63,9 @@ def parser():
     edit.add_argument("output", type=Path)
     edit.add_argument("--short-side", type=int)
     edit.add_argument("--style", choices=STYLES)
+    edit.add_argument("--codec", choices=CODECS)
+    edit.add_argument("--encode-on", choices=DEVICES)
+    edit.add_argument("--portrait-fit", choices=PORTRAIT)
     legion = commands.add_parser("import-legion", help="Import local videoInfo.json events")
     legion.add_argument("metadata", type=Path)
     legion.add_argument("folder", type=Path)
@@ -206,9 +210,24 @@ def execute(args, controls=None):
         return {"bundle": str(args.directory)}
     if args.command == "render-edl":
         with Store(args.home) as store:
-            project = render(args.edl, args.output, args.short_side, args.style)
+            encoders = []
+            project = render(
+                args.edl,
+                args.output,
+                args.short_side,
+                args.style,
+                controls=controls,
+                codec=args.codec,
+                device=args.encode_on,
+                portrait=args.portrait_fit,
+                on_encoder=encoders.append,
+            )
             store.exported(project, args.output)
-            return {"project": project, "output": str(args.output.resolve())}
+            return {
+                "project": project,
+                "output": str(args.output.resolve()),
+                "encoder": encoders[0],
+            }
 
     config = Settings(
         args.pre, args.post, args.sample_fps, args.output_fps, args.ratio, tuple(args.mark_at)

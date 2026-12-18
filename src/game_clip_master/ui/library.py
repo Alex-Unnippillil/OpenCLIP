@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QSizePolicy,
 )
 
+from ..editor.encoding import CODECS, DEVICES
 from ..editor.render import render
 from ..editor.timeline import Timeline, preview
 from ..media import VIDEO, local_path, probe
@@ -30,12 +31,12 @@ from .playback import SequenceMap, Transport
 from .widgets import box, button, choice, clear, panel, row, text
 
 
-def still(clip, pos, style, ratio):
+def still(clip, pos, style, ratio, portrait="crop"):
     # A seek into the final frame interval can land beyond the last packet.
     try:
-        return preview(clip | {"start": pos}, style, ratio)
+        return preview(clip | {"start": pos}, style, ratio, portrait)
     except ValueError:
-        return preview(clip | {"start": max(clip["start"], pos - 0.15)}, style, ratio)
+        return preview(clip | {"start": max(clip["start"], pos - 0.15)}, style, ratio, portrait)
 
 
 class Library:
@@ -349,7 +350,13 @@ class Library:
         text(bar, "Size", "sub")
         self.side = choice(bar, [720, 1080, 1440, 2160], 1080)
         bar.addStretch()
-        self.export_button = button(self.export_row, "Export MP4", self.export, "primary", "share")
+        actions = row(self.export_row, 7)
+        self.format_button = button(
+            actions, "H.264 · Auto", self.output_settings, "compact", "down"
+        )
+        self.format_button.setToolTip("MP4 settings · Codec, hardware encoder and vertical framing")
+        self.format_button.setAccessibleName("MP4 settings")
+        self.export_button = button(actions, "Export MP4", self.export, "primary", "share")
         self.hint = text(
             options, "Choose a local recording or open a saved edit list.", "small", True
         )
@@ -395,6 +402,7 @@ class Library:
             self.director_button,
             self.transport.play,
             self.transport.sound,
+            self.format_button,
             self.export_button,
             self.apply,
             self.split_button,
@@ -425,6 +433,30 @@ class Library:
         if clip := self.current():
             self.transport.pause()
             find_highlights(self.app, clip["source"])
+
+    def format_label(self):
+        plan = self.timeline.plan
+        codec = CODECS[plan.get("video_codec", "h264")]
+        device = DEVICES[plan.get("encode_on", "auto")]
+        self.format_button.setText(f"{codec} · {device}")
+
+    def output_settings(self):
+        from .output import OutputSettings
+
+        self.transport.pause()
+        dialog = OutputSettings(self)
+        if dialog.exec():
+            self.timeline.plan.update(
+                video_codec=dialog.codec.currentData(),
+                encode_on=dialog.device.currentData(),
+                portrait_fit=dialog.portrait.currentData(),
+            )
+            self.format_label()
+            self.ratio.setCurrentText(dialog.ratio.currentText())
+            self.refresh_still()
+            self.fit_editor(self.app.stack.width() - 28)
+            self.schedule_draft()
+        dialog.deleteLater()
 
     def add_file(self):
         self.transport.pause()
@@ -552,6 +584,7 @@ class Library:
             self.draft = None
             self.transport.close()
             self.timeline = plan
+            self.format_label()
             self.ratio.blockSignals(True)
             self.ratio.setCurrentText(plan.plan["aspect_ratio"])
             self.ratio.blockSignals(False)
@@ -650,7 +683,12 @@ class Library:
         pos = self.transport.scrub.value() / 1000
         self.pending[
             self.workers.submit(
-                still, clip, pos, self.style.currentText(), self.ratio.currentText()
+                still,
+                clip,
+                pos,
+                self.style.currentText(),
+                self.ratio.currentText(),
+                self.timeline.plan.get("portrait_fit", "crop"),
             )
         ] = self.poster
         self.timer.start(50)
@@ -755,10 +793,13 @@ class Library:
             size, style, home = self.side.currentData(), self.style.currentText(), self.folder
 
             def work():
-                project = render(plan, path, size, style, controls=self.app.controls)
+                encoders = []
+                project = render(
+                    plan, path, size, style, controls=self.app.controls, on_encoder=encoders.append
+                )
                 with Store(home) as store:
                     store.exported(project, path)
-                return f"Exported {path}"
+                return f"Exported with {encoders[0]}   ·   {path}"
 
             def done(message):
                 self.app.status.setText(message)

@@ -26,9 +26,24 @@
 | Mute | Silence playback only. The exported audio stays intact. |
 | Stop during export | Cancel encoding and discard unfinished parts. |
 
-Playback shows the source. Paused previews include framing and the selected grade. Playback seeks depend on the decoder and can briefly pause when changing sources. Check the exported MP4 for final timing, audio and color. Export produces H.264 video and AAC where audio exists, with silent padding for cuts without audio in a mixed sequence.
+Playback shows the source. Paused previews include framing and the selected grade. Playback seeks depend on the decoder and can briefly pause when changing sources. Check the exported MP4 for final timing, audio and color. Export uses AAC where audio exists, with silent padding for cuts without audio in a mixed sequence.
 
 **Drafts** lists the ten most recent local autosaves and opens the full drafts folder. Applied changes and output settings save after a short delay and when changing projects or closing the app. Each newly opened edit gets a separate draft on modification. Pending In and Out fields require **Apply**. Use **Save a copy** to keep a named edit. Undo history lasts for the open session. Keep all referenced recordings in place.
+
+## Export settings
+
+Select the **H.264 · Auto** button next to **Export MP4** to change the codec, encoder or vertical layout. The button shows the current choices. Save a copy or reopen a draft to reuse them.
+
+| Goal | Setting |
+| --- | --- |
+| Share a clip with broad player support | **H.264** is the default. |
+| Encode high-resolution footage for a compatible player | Choose **H.265** (HEVC) or **AV1**. AV1 on the CPU can be slow. |
+| Keep the minimap and score in a vertical clip | Choose **9:16 → Full frame with blurred background**. Pause to see the result. |
+| Fill the entire vertical frame | Choose **9:16 → Center crop**. Check both edges of the preview. |
+| Allow hardware acceleration | **Auto** tests NVENC with two frames at the requested resolution and frame rate. If the test fails, it tries the same codec in software. |
+| Require a specific device | **NVENC** fails if NVIDIA encoding is unavailable. **CPU** uses software only. |
+
+The selected encoder is used across all cuts. The completion message names it. If encoding fails partway through, the editor discards the partial export. It does not restart the job or silently change codecs. Hardware encoding only accelerates video compression. Filters and decoding still use the CPU.
 
 ## Find highlights
 
@@ -117,6 +132,7 @@ $gcm = ".\.venv-gcm\Scripts\gcm.exe"
 & $gcm highlights .\round.mp4 --engine activity --count 5 --seconds 8
 $cuts = & $gcm highlights .\round.mp4 --engine mobileclip2 --query "victory celebration" --count 3 --seconds 5 | ConvertFrom-Json
 & $gcm render-edl $cuts.edl .\reel.mp4 --short-side 720
+& $gcm render-edl .\vertical.edl.json .\full.mp4 --codec hevc --encode-on auto --portrait-fit fit
 ```
 
-Use `gcm.exe` explicitly in PowerShell. Saved style and size settings apply when the corresponding render flags are omitted.
+Use `gcm.exe` explicitly in PowerShell. Saved style, size, codec, encoder and vertical layout apply when their render flags are omitted. The last example assumes you saved a 9:16 edit. The portrait setting has no effect on a 16:9 edit.

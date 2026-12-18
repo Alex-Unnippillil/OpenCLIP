@@ -84,7 +84,7 @@ class Timeline:
         save(path, plan)
 
 
-def preview(clip, style="Auto", ratio=None):
+def preview(clip, style="Auto", ratio=None, portrait="crop"):
     """Return a bounded PNG of the first visible frame, never launch the input."""
     from ..media import VIDEO
     from .render import framing
@@ -92,7 +92,7 @@ def preview(clip, style="Auto", ratio=None):
     source = local_path(local_path(clip["source"]).resolve(strict=True))
     if source.suffix.lower() not in VIDEO or not source.is_file():
         raise ValueError("Choose a local video.")
-    filters = framing(ratio or "16:9", 360 if ratio else 180)
+    filters = framing(ratio or "16:9", 360 if ratio else 180, portrait)
     result = subprocess.run(
         [
             *FFMPEG,

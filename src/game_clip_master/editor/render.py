@@ -10,14 +10,26 @@ from tempfile import TemporaryDirectory
 from ..media import FFMPEG, LOCAL, local_path, probe, run
 from ..styles import grade
 from . import load
+from .encoding import PORTRAIT, frame_size, select_encoder
 
 
-def framing(ratio, short_side):
+def framing(ratio, short_side, portrait="crop"):
+    if portrait not in PORTRAIT:
+        raise ValueError("Invalid portrait framing")
     long_side = short_side * 16 // 9
     if ratio == "16:9":
         size = f"{long_side}:{short_side}"
         return f"scale={size}:force_original_aspect_ratio=decrease,pad={size}:(ow-iw)/2:(oh-ih)/2"
     size = f"{short_side}:{long_side}"
+    if portrait == "fit":
+        # Reduce the background before blurring so a 4K export stays affordable.
+        return (
+            "split[back][front];"
+            "[back]scale=180:320:force_original_aspect_ratio=increase,crop=180:320,"
+            f"gblur=sigma=8,eq=brightness=-0.17,scale={size},setsar=1[blur];"
+            f"[front]scale={size}:force_original_aspect_ratio=decrease:force_divisible_by=2,"
+            "setsar=1[game];[blur][game]overlay=(W-w)/2:(H-h)/2:shortest=1"
+        )
     return f"scale={size}:force_original_aspect_ratio=increase,crop={size}"
 
 
@@ -62,7 +74,18 @@ def encode(args, controls, elapsed, total, log):
                 process.communicate()
 
 
-def render(edl_path, output, short_side=None, style=None, *, controls=None):
+def render(
+    edl_path,
+    output,
+    short_side=None,
+    style=None,
+    *,
+    controls=None,
+    codec=None,
+    device=None,
+    portrait=None,
+    on_encoder=None,
+):
     edl_path = local_path(local_path(edl_path).resolve())
     output = local_path(local_path(output).resolve())
     edl = load(edl_path)
@@ -86,7 +109,14 @@ def render(edl_path, output, short_side=None, style=None, *, controls=None):
             raise ValueError(f"End exceeds video duration for {source}")
     audio = any(m.audio for m in sources.values())
     fps = int(edl["output_fps"])
-    fit = framing(edl["aspect_ratio"], short_side)
+    codec = edl.get("video_codec", "h264") if codec is None else codec
+    device = edl.get("encode_on", "auto") if device is None else device
+    portrait = edl.get("portrait_fit", "crop") if portrait is None else portrait
+    fit = framing(edl["aspect_ratio"], short_side, portrait)
+    size = frame_size(edl["aspect_ratio"], short_side)
+    encoder = select_encoder(codec, device, size, fps)
+    if on_encoder:
+        on_encoder(encoder.name)
     output.parent.mkdir(exist_ok=True, parents=True)
     with TemporaryDirectory(dir=output.parent) as work:
         folder = Path(work)
@@ -105,14 +135,7 @@ def render(edl_path, output, short_side=None, style=None, *, controls=None):
                 "0:v:0",
                 "-vf",
                 f"{fit},setsar=1,fps={fps}{filters}",
-                "-c:v",
-                "libx264",
-                "-bf",
-                "0",
-                "-preset",
-                "veryfast",
-                "-pix_fmt",
-                "yuv420p",
+                *encoder.args(),
             ]
             if audio:
                 args += [
@@ -152,6 +175,7 @@ def render(edl_path, output, short_side=None, style=None, *, controls=None):
                 str(manifest),
                 "-c:v",
                 "copy",
+                *(["-tag:v", "hvc1"] if codec == "hevc" else []),
                 "-c:a",
                 "aac",
                 "-movflags",
@@ -159,13 +183,17 @@ def render(edl_path, output, short_side=None, style=None, *, controls=None):
                 str(completed),
             ],
             controls,
-            0,
+            expected,
             expected,
             folder / "finish.log",
         )
         result = probe(completed)
         if controls and controls.stop.is_set():
             raise InterruptedError("Export cancelled")
+        if result.codec != codec or (result.width, result.height) != size or result.audio != audio:
+            raise RuntimeError(
+                "Rendered codec, dimensions or audio differ from the requested output"
+            )
         if abs(result.duration - expected) > len(edl["clips"]) / fps + 0.05:
             raise RuntimeError("Rendered duration differs from the edit list")
         # Publish only a complete export, without a race that could overwrite a file.

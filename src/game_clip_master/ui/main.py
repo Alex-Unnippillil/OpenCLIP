@@ -117,7 +117,7 @@ class Window(QMainWindow):
         glyph(bar, "shield", size=16)
         text(bar, "Local only", "small")
         bar.addStretch()
-        text(bar, "v0.4", "small")
+        text(bar, "v0.5", "small")
         right = box(gap=19)
         right.setContentsMargins(28, 24, 21, 15)
         full.addLayout(right, 1)

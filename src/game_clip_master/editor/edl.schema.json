@@ -87,6 +87,9 @@
         "Geek"
       ]
     },
+    "video_codec": {"enum": ["h264", "hevc", "av1"]},
+    "encode_on": {"enum": ["auto", "cpu", "nvenc"]},
+    "portrait_fit": {"enum": ["crop", "fit"]},
     "short_side": {
       "enum": [
         720,
