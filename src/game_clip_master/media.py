@@ -1,0 +1,100 @@
+"""Shared local-only FFmpeg primitives. Arguments are always passed without a shell."""
+
+import json
+import math
+import os
+import re
+import subprocess
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from tempfile import TemporaryFile
+
+FFMPEG = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-n"]
+LOCAL = ["-protocol_whitelist", "file,pipe"]
+VIDEO = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v", ".ts"}
+
+
+def local_path(value):
+    """Reject UNC, device, URL, stream and drive-relative paths before touching disk."""
+    raw = os.fspath(value).replace("\\", "/")
+    tail = raw[2:] if re.match(r"^[a-zA-Z]:/", raw) else raw
+    if not raw.strip() or raw.startswith("//") or ":" in tail or "\0" in raw:
+        raise ValueError("Use a local filesystem path")
+    path = Path(value)
+    if os.name == "nt":
+        import ctypes
+
+        drive = path.absolute().anchor
+        if ctypes.windll.kernel32.GetDriveTypeW(drive) == 4:
+            raise ValueError("Network drives are not supported")
+    return path
+
+
+@dataclass(frozen=True)
+class Media:
+    path: Path
+    width: int
+    height: int
+    duration: float
+    audio: bool
+
+
+def run(args, timeout=600):
+    result = subprocess.run(args, capture_output=True, timeout=timeout, text=True, errors="replace")
+    if result.returncode:
+        raise RuntimeError(result.stderr.strip()[-2000:] or f"{args[0]} failed")
+    return result.stdout
+
+
+def probe(source: Path) -> Media:
+    path = local_path(local_path(source).resolve(strict=True))
+    if path.suffix.lower() not in VIDEO or not path.is_file():
+        raise ValueError(f"Expected a local video file: {path}")
+    data = json.loads(
+        run(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                *LOCAL,
+                "-show_streams",
+                "-show_format",
+                "-of",
+                "json",
+                str(path),
+            ],
+            30,
+        )
+    )
+    streams = data.get("streams", [])
+    video = next((s for s in streams if s["codec_type"] == "video"), None)
+    if not video:
+        raise ValueError("Source has no video stream")
+    duration = float(video.get("duration", data.get("format", {}).get("duration", 0)))
+    if not math.isfinite(duration) or duration <= 0:
+        raise ValueError("Source requires a finite, positive duration")
+    return Media(
+        path,
+        video["width"],
+        video["height"],
+        duration,
+        any(s["codec_type"] == "audio" for s in streams),
+    )
+
+
+@contextmanager
+def decoded(args):
+    """Drain errors to a temporary file so a full stderr pipe cannot block decoding."""
+    with TemporaryFile() as log:
+        proc = subprocess.Popen([*FFMPEG, *args, "pipe:1"], stdout=subprocess.PIPE, stderr=log)
+        try:
+            yield proc.stdout
+            if proc.wait(timeout=30):
+                log.seek(0)
+                raise RuntimeError(log.read().decode(errors="replace")[-2000:])
+        finally:
+            proc.stdout.close()
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()

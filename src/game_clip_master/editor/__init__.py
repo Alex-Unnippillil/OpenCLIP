@@ -1,0 +1,36 @@
+"""Validate structure independently of file existence. Times are [start,end) in seconds."""
+
+import json
+import math
+from importlib.resources import files
+
+from jsonschema import Draft202012Validator
+
+from ..media import local_path
+
+SCHEMA = json.loads(files(__package__).joinpath("edl.schema.json").read_text(encoding="utf-8"))
+VALIDATOR = Draft202012Validator(SCHEMA)
+
+
+def validate(edl):
+    error = next(VALIDATOR.iter_errors(edl), None)
+    if error:
+        raise ValueError(f"{error.json_path}: {error.message}")
+    for index, clip in enumerate(edl["clips"]):
+        start, end = clip["start"], clip["end"]
+        if not (math.isfinite(start) and math.isfinite(end) and start < end):
+            raise ValueError(f"Invalid time range for clip {index}")
+        if not all(math.isfinite(clip.get(k, 0)) for k in ("moment", "score")):
+            raise ValueError("Event times and scores must be finite")
+        local_path(clip["source"])
+    return edl
+
+
+def load(path):
+    return validate(json.loads(local_path(path).read_text(encoding="utf-8-sig")))
+
+
+def save(path, edl):
+    payload = json.dumps(validate(edl), indent=2, allow_nan=False)
+    with local_path(path).open("x", encoding="utf-8") as out:
+        out.write(payload)

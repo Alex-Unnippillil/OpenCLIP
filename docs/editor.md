@@ -1,0 +1,122 @@
+# Editing and AI workflows
+
+## Try the editor in one minute
+
+1. Open Game Clip Master and select **Capture → Try demo**. The app creates a 12-second flight scene with sound and three marked cuts. This uses the local renderer and leaves your screen and microphone alone.
+2. Press **Space** to play. Select **Solar crossing**, then **Event**. The playhead jumps to six seconds. Press **S** to split the shot, then **Ctrl+Z** to restore it.
+3. Choose **AI director → Use cuts** for a nine-second sequence. You can undo this change. Select a style and pause to check the framing.
+4. Set **Frame** to **9:16** for a vertical center crop or **16:9** to fit the landscape frame. Set **Size** to 720 for a quick preview, then **Export MP4**. Choose a new name. Select **Play export** or **Show folder** when it finishes.
+
+![Qt editor displaying the original Skyline example and three cuts](screens/editor.png)
+
+**Import video** opens a recording as a new edit. **Add video** appends a recording to the existing sequence. From **Clip library**, use **More → Append to sequence** to combine cuts from different sessions. Library **Open** plays the full source. **Edit** opens the selected interval.
+
+## Review and trim
+
+| Control | What happens |
+| --- | --- |
+| Space | Start or pause playback from the current position. Playback continues through later cuts. |
+| Seek bar | Scrub within the selected cut. The gold mark identifies its event where available. |
+| Sequence strip | Jump to a position in the assembled video. Short windows hide the strip to leave room for the player. |
+| Ctrl+Left or Ctrl+Right | Move the playhead by approximately one output frame. |
+| I and O | Copy the playhead time to In or Out. Choose **Apply** to commit both fields. Times are seconds in the source file. |
+| S | Split at the playhead. Leave at least one output frame on either side. |
+| Ctrl+Z and Ctrl+Y | Undo and redo up to 50 sequence changes. |
+| Ctrl+Shift+S | Save the current edit list under a new name. |
+| Mute | Silence playback only. The exported audio stays intact. |
+| Stop during export | Cancel encoding and discard unfinished parts. |
+
+Playback shows the source. Paused previews include framing and the selected grade. Playback seeks depend on the decoder and can briefly pause when changing sources. Check the exported MP4 for final timing, audio and color. Export produces H.264 video and AAC where audio exists, with silent padding for cuts without audio in a mixed sequence.
+
+**Drafts** lists the ten most recent local autosaves and opens the full drafts folder. Applied changes and output settings save after a short delay and when changing projects or closing the app. Each newly opened edit gets a separate draft on modification. Pending In and Out fields require **Apply**. Use **Save a copy** to keep a named edit. Undo history lasts for the open session. Keep all referenced recordings in place.
+
+## Find highlights
+
+In **Editor**, select a cut and choose **Find highlights** to search its entire recording as a new edit. You can also choose this mode during import. Specify a maximum number and length of cuts. Overlap suppression can yield fewer results than requested. The final order follows the recording.
+
+- **Motion + audio** ranks changes in frames and bursts of sound. It works with silent sources and requires no model. A busy menu or camera pan can score highly.
+- **OpenCLIP** and **MobileCLIP2** use prepared local weights. With an empty query the model scores a small set of gameplay prompts alongside motion and sound. With a custom query it compares sampled frames against your text and two background prompts. A window gets 75% of its mean visual score plus 25% of its strongest frame score. No audio or motion bonus is applied to text searches.
+- The search samples twice per second at a maximum width of 480 pixels. Rank scores measure relative relevance. Even a weak match can appear. Review the footage before sharing. For specific scoreboard events use the game profiles or timestamp import.
+
+### Set up text search on Windows
+
+Both the extracted kit and source checkout include the optional online setup. Close Clip Master first. **Settings → Search models** supplies the command for the selected device. Run one command in PowerShell from the installation folder. The CPU option is sufficient for the demo.
+
+```powershell
+.\tools\Enable-SearchAI.ps1 -Device cpu
+```
+
+For the RTX 5080 on a fresh installation, choose the CUDA path instead.
+
+```powershell
+.\tools\Enable-SearchAI.ps1 -Device cuda
+```
+
+This step uses the network. It installs missing PyTorch dependencies, prepares MobileCLIP2-S0, checks the expected weights fingerprint and runs CPU inference before registration. The CUDA path also runs the project's hardware checks. The script preserves an existing PyTorch build. For a change from CPU to CUDA use a fresh installation folder. See [manual provisioning](windows.md#model-provisioning) for existing local checkpoints and custom homes. Models remain outside the repository and kit. Use only models you are entitled to run.
+
+Reopen the app, choose the matching device in **Settings**, open the demo and select **Find highlights → MobileCLIP2**. Set the maximum to one cut, three seconds. Try “a dark blue night sky with a bright moon above the mountains” and then “a large yellow sun rising above red and orange mountains”. The intended scenes are seconds 8–12 and 4–8. For an automated check from a source checkout with prepared weights, run the following.
+
+```powershell
+.\.venv-gcm\Scripts\python.exe tests\semantic_smoke.py --home "$env:LOCALAPPDATA\GameClipMaster"
+```
+
+## Bring in Legion events
+
+Select **Import video**, choose a local JSON file and select the folder holding the listed recordings. This example matches the supplied videoInfo format. Filenames must be direct children of that folder. The importer ignores embedded paths, effects and executable references.
+
+```json
+{
+  "small_videos": {
+    "videos": [
+      {
+        "file_name": "round.mp4",
+        "highlights": [
+          { "event": 0, "timestamp": 11766 },
+          { "event": 5, "timestamp": 15165 }
+        ]
+      }
+    ]
+  }
+}
+```
+
+Select **Milliseconds** only if the file uses them. In that case the example places markers at 11.766 and 15.165 seconds. Both must lie within the recording. All times are relative to the named video. Verify one known moment first. The exact units, origin and event meanings still need confirmation against a real export. Unknown IDs keep their number. Exact duplicates are dropped. Nearby events may intentionally produce overlapping clips. Remove any repetition you do not want.
+
+## Direct a film
+
+![Shot review with editable prompts and the optional local vision model](screens/director.png)
+
+**AI director** uses the first one to ten cuts in the current order. Reorder them in the editor first. Each three- or five-second shot centers on a marked event when possible, otherwise on the midpoint. Short clips stay within their bounds. Shots must be at least a quarter second long.
+
+| Button | Result | External software |
+| --- | --- | --- |
+| **Use cuts** | Apply the shorter shots and store edited prompts in the timeline. The initial shot prompts are templates. | None beyond the desktop requirements |
+| **Suggest from frame** | Send one midpoint image and the current direction to the installed vision model. Review and edit its response. | Local Ollama on port 11434 |
+| **Generate film** | Create new video through the Studio worker and import the assembled film into the clip library. | Local ComfyUI on port 8188 with compatible Wan VACE models |
+| **Resume** | Continue an incomplete job from its saved control reel and prompt IDs. | The same local ComfyUI setup |
+
+The **Anime** export style applies color and sharpening filters to the original footage. **Generate film** performs model inference. Avoid concurrent gameplay while generating.
+
+### Local generation setup
+
+1. Install a trusted local [ComfyUI](https://github.com/Comfy-Org/ComfyUI) and compatible [Wan VACE](https://docs.comfy.org/tutorials/video/wan/vace) weights. Keep the service on loopback. Check model licenses, model names and installed nodes. The app sends requests only to fixed loopback services. Those services and any custom nodes control their own network activity.
+2. In **Generate film**, select the existing ComfyUI input and output folders. Enter filenames matching the model selectors. Defaults are `wan2.1_vace_1.3B_fp16.safetensors`, `umt5_xxl_fp8_e4m3fn_scaled.safetensors` and `wan_2.1_vae.safetensors`. Optionally select a local reference image or compatible model-only LoRA.
+3. Begin with one short shot, Edges control, 20 steps and a fixed seed. The app checks the local node catalog before preparing a control reel. Studio prepares each input at 832 × 480 and 16 fps, with 49 or 81 frames. Shorter inputs hold their final frame. Generation is sequential. Time, VRAM needs, motion quality and identity consistency depend on your setup.
+4. The finished film is normalized to 1280 × 720 at 24 fps with original audio where available. Frame padding can affect sync. Inspect the result before a final export.
+5. **Pause film** stops local polling or further submission at the next checkpoint. A submitted job can still run in ComfyUI. To continue, open an edit, choose **AI director**, select the job ID and press **Resume**. If submission was interrupted before an ID was saved, check ComfyUI history. The worker refuses to blindly repeat ambiguous or failed requests.
+
+### Data kept locally
+
+The selected library holds the SQLite index, session edit lists, rendered samples, export edit lists and drafts. These can contain absolute file paths, event labels and text prompts. Studio keeps a normalized source copy, optional reference, job metadata and generated shots under `%LOCALAPPDATA%\OpenCLIP-Gaming-Studio\cinematics`. Films go to its `exports` folder. ComfyUI input and output files remain in their selected folders. Review files before sharing. Archive changes library visibility and keeps media on disk.
+
+### Command line
+
+```powershell
+$gcm = ".\.venv-gcm\Scripts\gcm.exe"
+& $gcm import-legion .\videoInfo.json .\recordings --unit ms --seconds 8
+& $gcm highlights .\round.mp4 --engine activity --count 5 --seconds 8
+$cuts = & $gcm highlights .\round.mp4 --engine mobileclip2 --query "victory celebration" --count 3 --seconds 5 | ConvertFrom-Json
+& $gcm render-edl $cuts.edl .\reel.mp4 --short-side 720
+```
+
+Use `gcm.exe` explicitly in PowerShell. Saved style and size settings apply when the corresponding render flags are omitted.

@@ -1,0 +1,103 @@
+name: Game Clip Master CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  OPENVINO_TELEMETRY_OPTOUT: "1"
+  HF_HUB_DISABLE_TELEMETRY: "1"
+  HF_HUB_OFFLINE: "1"
+
+jobs:
+  cpu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg xvfb xauth tesseract-ocr libegl1 libgl1 libxkbcommon0
+      - run: python -m pip install -e ".[dev,openvino,desktop]"
+      - run: ruff check .
+      - run: ruff format --check .
+      - run: xvfb-run -a python -m pytest -q
+      - run: gcm doctor
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Check WinGet and use the Gyan 9.1 archive from the Microsoft manifest
+        shell: pwsh
+        run: |
+          if (Get-Command winget -ErrorAction SilentlyContinue) {
+            winget show --id Gyan.FFmpeg -e --source winget --accept-source-agreements
+            if ($LASTEXITCODE -ne 0) { Write-Warning 'WinGet catalog unavailable on runner' }
+          }
+          $zip = Join-Path $env:RUNNER_TEMP 'ffmpeg.zip'
+          $url = 'https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-full_build.zip'
+          Invoke-WebRequest $url -OutFile $zip
+          if ((Get-FileHash $zip).Hash -ne 'F9A83BE8F97B8989A223A15E4AF234ACCD0842BACF7C126AF5A3AAE759785E48') { throw 'FFmpeg archive hash mismatch' }
+          Expand-Archive $zip $env:RUNNER_TEMP
+          "$env:RUNNER_TEMP\ffmpeg-9.1-full_build\bin" >> $env:GITHUB_PATH
+          exit 0
+      - name: Install in the isolated Windows environment
+        shell: powershell
+        run: |
+          python -m venv .venv-gcm
+          .\tools\Install-GCM.ps1 -Dev -OpenVINO
+      - run: .\.venv-gcm\Scripts\python.exe -m compileall -q src tools
+      - run: .\.venv-gcm\Scripts\python.exe -m pytest -q
+      - name: Exercise the desktop with native Windows fonts and controls
+        env:
+          QT_QPA_PLATFORM: windows
+        run: .\.venv-gcm\Scripts\python.exe -m pytest -q tests/test_native.py -k desktop
+      - run: .\.venv-gcm\Scripts\gcm.exe doctor --probe-encoders
+      - name: Exercise diagnostics without installed Lenovo software
+        shell: powershell
+        run: .\tests\windows-smoke.ps1
+      - name: Build Windows 3.12 offline kit and test a fresh no-index install
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $kit = Join-Path $env:RUNNER_TEMP 'GCM-offline'
+          .\tools\Build-OfflineKit.ps1 -Destination $kit
+          $smoke = Join-Path $env:RUNNER_TEMP 'test kit'
+          Copy-Item -LiteralPath $kit -Destination $smoke -Recurse
+          Push-Location $smoke
+          try {
+              .\tools\Install-Offline.ps1 -Python (Get-Command python).Source
+              $gcm = '.\.venv-gcm\Scripts\gcm.exe'
+              & $gcm doctor
+              if ($LASTEXITCODE) { throw 'Installed doctor failed' }
+              ffmpeg -v error -f lavfi -i 'testsrc2=size=160x90:rate=24:duration=3' -c:v libx264 test.mp4
+              if ($LASTEXITCODE) { throw 'Test source generation failed' }
+              $plan = & $gcm scan-file test.mp4 --mark-at 1 --home data | ConvertFrom-Json
+              if ($LASTEXITCODE -or !$plan.edl) { throw 'Installed scan failed' }
+              & $gcm render-edl $plan.edl test-cut.mp4 --short-side 72 --home data
+              if ($LASTEXITCODE -or !(Test-Path test-cut.mp4)) { throw 'Installed render failed' }
+          } finally { Pop-Location }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Game-Clip-Master-Windows-x64-Python312
+          path: ${{ runner.temp }}/GCM-offline/
+          compression-level: 0
+          if-no-files-found: error
