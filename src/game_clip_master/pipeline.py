@@ -37,11 +37,12 @@ class Settings:
 
 
 class Session:
-    def __init__(self, store, scorer, config, controls=None):
+    def __init__(self, store, scorer, config, controls=None, *, keep_events=False):
         self.store, self.scorer, self.config = store, scorer, config
         self.marks = deque(sorted(set(config.marks)))
         self.scores = 0
         self.clips = []
+        self.events = {} if keep_events else None
         self.controls = controls or Controls()
 
     def decisions(self, result):
@@ -52,7 +53,10 @@ class Session:
         if self.scores % 20 == 0:
             self.store.db.commit()
         if decision.triggered:
-            yield self.store.event(sample.time, label, decision.score), sample.time
+            key = self.store.event(sample.time, label, decision.score)
+            if self.events is not None:
+                self.events[key] = (sample.time, label, float(decision.score))
+            yield key, sample.time
 
     def manual(self, until):
         while self.marks and self.marks[0] < until:
@@ -65,6 +69,12 @@ class Session:
         if live:
             clip.update(source=source.name, start=0, end=round(end - start, 8))
             self.store.exported(self.store.session, source)
+        if self.events is not None and key in self.events:
+            moment, label, score = self.events.pop(key)
+            if start <= moment < end:
+                clip.update(
+                    label=label, moment=round(moment - start, 8) if live else moment, score=score
+                )
         self.clips.append((start, clip))
 
     def finish(self):

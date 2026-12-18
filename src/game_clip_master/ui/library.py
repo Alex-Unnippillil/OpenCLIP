@@ -282,6 +282,9 @@ class Library:
         self.captions_button = button(bar, "Captions", self.captions, "compact")
         self.captions_button.setToolTip("Edit timed text or save SRT and ASS subtitles")
         self.director_button = button(bar, "AI director", self.director, "compact", "brand")
+        self.edit_tools = bar
+        self.title_button = button(bar, "Titles", self.titles, "compact")
+        self.title_button.setToolTip("Draft a highlight title and description with a local model")
         area = row(layout, 12)
         self.columns = area
         layout.setStretchFactor(area, 1)
@@ -403,6 +406,7 @@ class Library:
             self.find_button,
             self.captions_button,
             self.director_button,
+            self.title_button,
             self.transport.play,
             self.transport.sound,
             self.format_button,
@@ -422,6 +426,18 @@ class Library:
         i = self.list.currentRow()
         if self.timeline and 0 <= i < len(self.timeline.clips):
             return self.timeline.clips[i]
+
+    def titles(self):
+        from .titles import TitleDialog
+
+        if self.current():
+            self.transport.pause()
+            dialog = TitleDialog(self)
+            if dialog.exec():
+                self.timeline.plan.update(dialog.result_text())
+                self.schedule_draft()
+                self.app.status.setText("Updated the title and description for this MP4.")
+            dialog.deleteLater()
 
     def director(self):
         from .director import Director

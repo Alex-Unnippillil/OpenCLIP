@@ -79,7 +79,28 @@ GAMES = {
         },
         "#bd9cfc",
     ),
-    # These titles can share basenames with earlier games. Require a chosen path.
+    # Require the player to select the actual game rather than a launcher.
+    "valorant": Game(
+        "VALORANT",
+        "",
+        {
+            "Clutch": "clutch",
+            "Ace": "ace",
+            "Spike": "spike defused|spike planted",
+            "Victory": "victory",
+        },
+        "#fc7989",
+    ),
+    "apex": Game(
+        "Apex Legends",
+        "",
+        {
+            "Elimination": "eliminated|squad eliminated",
+            "KO": "knocked down",
+            "Victory": "you are the champion|you are the champions",
+        },
+        "#ff996e",
+    ),
     "poe2": Game(
         "Path of Exile 2",
         "",
@@ -103,6 +124,10 @@ GAMES = {
 }
 
 
+ZONES = {"Default": (0, 1), "Upper": (0, 0.5), "Center": (0.25, 0.8), "Lower": (0.5, 1)}
+COOLDOWNS = (1, 3, 5, 8, 12)
+
+
 def defaults():
     return {
         key: {
@@ -110,6 +135,9 @@ def defaults():
             "path": "",
             "events": list(game.cues),
             "cues": game.cues.copy(),
+            "zone": "Default",
+            "cooldown": 5,
+            "confirm": False,
         }
         for key, game in GAMES.items()
     }
@@ -118,6 +146,13 @@ def defaults():
 def validate_games(data):
     for key, game in GAMES.items():
         item = data[key]
+        if (
+            item.get("zone") not in ZONES
+            or type(item.get("cooldown")) is not int
+            or item["cooldown"] not in COOLDOWNS
+            or not isinstance(item.get("confirm"), bool)
+        ):
+            raise ValueError(f"Check detection settings for {game.name}")
         events = item["events"]
         if (
             not isinstance(item["enabled"], bool)
@@ -229,6 +264,9 @@ class Banners:
 
     def __init__(self, config, read):
         self.read = read
+        self.zone = config.get("zone", "Default")
+        self.confirm = config.get("confirm", False)
+        self.previous = None
         self.patterns = sorted(
             (
                 (words(phrase), label)
@@ -242,10 +280,28 @@ class Banners:
         self.enabled = set(config["events"])
 
     def score(self, rgb):
+        if self.zone != "Default":
+            top, bottom = ZONES[self.zone]
+            rgb = rgb[int(len(rgb) * top) : int(len(rgb) * bottom)]
         lines = [" " + words(line) + " " for line in self.read(rgb).splitlines()]
         for phrase, label in self.patterns:
-            if label in self.enabled and any(f" {phrase} " in line for line in lines):
+            if label not in self.enabled:
+                continue
+            if any(
+                f" {phrase} " in line
+                and not (
+                    phrase in {"eliminated", "knocked down"}
+                    and re.search(
+                        rf" (?:you (?:were|got|have been|are) {phrase}|{phrase} by) ", line
+                    )
+                )
+                for line in lines
+            ):
+                last, self.previous = self.previous, label
+                if self.confirm and last != label:
+                    return 0.0, "no match"
                 return 1.0, label
+        self.previous = None
         return 0.0, "no match"
 
 
@@ -262,7 +318,7 @@ class PromptEvents:
 
     def score(self, rgb):
         score, prompt = self.model.score(rgb)
-        label = self.labels[prompt]
+        label = self.labels.get(prompt)
         if label not in self.enabled:
             return 0.0, "no match"
         return score, label

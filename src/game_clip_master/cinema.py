@@ -93,10 +93,10 @@ def api(port, route, payload=None, timeout=15):
         conn.close()
 
 
-def suggest(shot, model):
+def local_model(model):
     model = model.strip()
     if not model or any(x in model.casefold() for x in ("cloud", "remote")):
-        raise ValueError("Enter a local Ollama vision model name.")
+        raise ValueError("Enter a local Ollama model name.")
     tags = api(11434, "/api/tags").get("models", [])
     if not any(
         m.get("name") in (model, model + ":latest")
@@ -104,7 +104,12 @@ def suggest(shot, model):
         and not m.get("remote_model")
         for m in tags
     ):
-        raise ValueError("That vision model is not installed locally in Ollama.")
+        raise ValueError("That model is not installed locally in Ollama.")
+    return model
+
+
+def suggest(shot, model):
+    model = local_model(model)
     mid = (shot["start"] + shot["end"]) / 2
     frame = preview(shot | {"start": mid}, ratio="16:9")
     prompt = {

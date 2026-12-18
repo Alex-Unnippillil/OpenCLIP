@@ -24,6 +24,7 @@ Double-click **Game-Clip-Master.cmd** or run `.\.venv-gcm\Scripts\gcm.exe deskto
 
 | Goal | Where to start |
 | --- | --- |
+| Draft a title and description | [Editor → Titles](docs/editor.md#titles-and-descriptions) |
 | Make a montage without downloads | **Import video → Find highlights → Motion + audio** |
 | Find moments by description | **Settings → Search models**, then **Editor → Find highlights** |
 | Make a reel from a spoken phrase | [Install English Whisper once](docs/editor.md#transcribe-and-cut-to-matches), then **Captions → Transcribe → Cut to matches** |
@@ -37,7 +38,7 @@ Double-click **Game-Clip-Master.cmd** or run `.\.venv-gcm\Scripts\gcm.exe deskto
 ### Make your first clip
 
 1. Choose **Import video → Edit full recording**. In **Editor**, enter in and out points in seconds, press **Apply**, pick a style and export a new MP4. The original stays in place. Select **Save a copy** for an editable timeline.
-2. Open **Game events** and choose your game and events. **Customize** lets you match a specific executable, change text cues or opt into League's local player scores. See [all eight game profiles and their limits](docs/compatibility.md). These presets need live gameplay validation.
+2. Open **Game events** and choose your game and events. **Customize** lets you match a specific executable, change text cues or opt into League's local player scores. See [all ten game profiles and their limits](docs/compatibility.md). These presets need live gameplay validation.
 3. Choose **Capture → Enable auto capture** and switch to a checked game. Automatic highlights use the focused game window. **Ctrl+Alt+F8** marks a moment. Switching away finalizes that session. Press **Stop** to disarm. Review your results in **Clip library**.
 4. For a continuous recording, press **Record** under **Manual recording**. This records the entire selected monitor until stopped or the time limit is reached. Audio starts off. Confirm the optional input under **Settings** before recording.
 

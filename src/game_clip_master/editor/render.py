@@ -232,6 +232,12 @@ def render(
                 "aac",
                 "-movflags",
                 "+faststart",
+                *[
+                    arg
+                    for field in ("title", "description")
+                    if edl.get(field)
+                    for arg in ("-metadata", f"{field}={edl[field]}")
+                ],
                 str(completed),
             ],
             controls,

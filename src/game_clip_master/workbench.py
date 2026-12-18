@@ -98,7 +98,12 @@ class Preferences:
         self.warning = ""
         if self.path.is_file():
             try:
-                self.data = validate(self.data | json.loads(self.path.read_text(encoding="utf-8")))
+                saved = json.loads(self.path.read_text(encoding="utf-8"))
+                if isinstance(saved, dict) and isinstance(saved.get("games"), dict):
+                    saved["games"] = {
+                        k: v | saved["games"].get(k, {}) for k, v in defaults().items()
+                    }
+                self.data = validate(self.data | saved)
             except (ValueError, TypeError, KeyError, OSError):
                 self.warning = "Settings could not be read. Defaults are active until you save."
 
@@ -129,7 +134,9 @@ def game_session(store, controls, values, key, marks=()):
     seconds = values["seconds"]
     fps = QUALITY[values["quality"]][1]
     config = Settings(seconds * 0.7, seconds * 0.3, 3, fps, "16:9", tuple(marks))
-    return Session(store, EventGate(values["games"][key]["events"]), config, controls)
+    profile = values["games"][key]
+    gate = EventGate(profile["events"], cooldown=profile["cooldown"])
+    return Session(store, gate, config, controls, keep_events=True)
 
 
 def scan_game(home, values, key, path, controls, marks=()):

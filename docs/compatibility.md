@@ -14,11 +14,13 @@ These are editable starter profiles. Their routing and matching are tested with 
 | World of Tanks | `WorldOfTanks.exe` | Destruction, Failure, Victory |
 | Counter-Strike 2 | `cs2.exe` | Elimination, Failure, Victory |
 | Fortnite | `FortniteClient-Win64-Shipping.exe` | Elimination, KO, Victory |
+| VALORANT | Choose the game file | Clutch, Ace, Spike, Victory |
+| Apex Legends | Choose the game file | Elimination, KO, Victory |
 | Path of Exile 2 | Choose the game file | Boss, Failure, Level up |
 | Kingdom Come: Deliverance II | Choose the game file | Quest, Failure, Victory |
 
 1. In **Game events**, check the games and event types to keep. Only League is checked initially. At least one event must be selected for each checked game. Changes save immediately. In PowerShell, `.\.venv-gcm\Scripts\gcm.exe games` lists the saved selection.
-2. Use **Customize** to choose an exact local executable. Choose the running game, including its actual installation folder, rather than a launcher. The last two profiles require this. An executable name alone is a convenience match and other programs can share a name. A chosen path overrides the name. No file is launched. Two matching profiles, an inaccessible process or an unknown window prevent capture.
+2. Use **Customize** to choose an exact local executable. Choose the running game, including its actual installation folder, rather than a launcher. The last four profiles require this. An executable name alone is a convenience match and other programs can share a name. A chosen path overrides the name. No file is launched. Two matching profiles, an inaccessible process or an unknown window prevent capture.
 3. For **On-screen text**, use **Customize** to enter short distinctive phrases visible on your screen. Separate alternatives with `|`. The default English cues are suggestions. Matching ignores case and punctuation, checks complete words on a single line and prefers longer phrases. Windows OCR needs an installed recognition language. The reader tries US English first and then the Windows profile languages. On Linux, test file scans use local Tesseract with its English data.
 4. Press **Test game window** and switch into the match within 15 seconds. Switch back to check the result in the status bar. This tests foreground matching without recording audio or video. The watcher requires the same foreground window, process and executable three times at 350 ms intervals.
 5. Start with 1080p at 30 fps, SDR and a borderless game. Press **Enable auto capture**, confirm the input selection, then switch to the game. Windows Graphics Capture targets that window. There is no automatic monitor fallback.
@@ -27,7 +29,7 @@ These are editable starter profiles. Their routing and matching are tested with 
 
 ## What counts as an event
 
-The default detector checks the middle 80% of the image width and the top 90% of its height at up to three samples per second. A matching announcement triggers once per appearance, with a five-second cooldown per event. Up to one label wins per sample. Menus, spectators, chat, team-wide announcements and kill feeds can cause false positives. Icon-only events, small or stylized text, other languages and edge-of-screen notices may be missed. No recognized text is written to the database. Video itself can still show personal information.
+The default detector checks the middle 80% of the image width and the top 90% of its height at up to three samples per second. A matching announcement triggers once per appearance, with a five-second cooldown per event by default. Under **Customize**, tune the cooldown for fast encounters, restrict the OCR area to the upper, central or lower HUD, or enable **Confirm twice** to require the same event at two successive OCR samples. Confirmation can miss brief notices. Visual settings do not delay numeric score changes. Game clips retain the matched event, score and moment in the timeline for titles and trimming. Up to one label wins per sample. Menus, spectators, chat, team-wide announcements and kill feeds can cause false positives. Icon-only events, small or stylized text, other languages and edge-of-screen notices may be missed. No recognized text is written to the database. Video itself can still show personal information.
 
 The optional **OpenCLIP** and **MobileCLIP2** detectors compare game-specific event prompts against ordinary gameplay and menu prompts. They require [locally prepared models](windows.md#model-provisioning). They can make mistakes and cannot verify who scored. Text cue edits apply to the OCR detector. The classic interface and CLI also support motion, templates, audio and OpenVINO.
 

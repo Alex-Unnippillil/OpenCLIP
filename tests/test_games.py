@@ -187,6 +187,10 @@ def test_armed_watcher_uses_only_target_and_saves_on_focus_loss(tmp_path, monkey
     assert controls.guard is None
     assert [k for k, _ in results] == ["waiting", "loading", "recording", "saved"]
     assert results[-1][1]["captured_seconds"] == 1
+    from game_clip_master.editor import load
+
+    clip = load(results[-1][1]["edl"])["clips"][0]
+    assert clip["label"] == "Victory" and clip["moment"] == 0 and clip["score"] == 1
     with Store(tmp_path) as store:
         (item,) = store.library()
         assert item["label"] == "Victory" and item["source"] == "League of Legends"
@@ -265,3 +269,32 @@ def test_league_player_deltas_new_session_and_fallback():
     assert label(5) == "Assist"
     assert label(11) == "no match"
     assert state == ["Local scores", "Visual fallback", "Local scores"]
+
+
+def test_migrate_games_and_filter_noisy_hud(tmp_path):
+    old = defaults()
+    del old["valorant"], old["apex"]
+    del old["league"]["zone"], old["league"]["cooldown"], old["league"]["confirm"]
+    old["league"]["cues"]["Assist"] = "my custom phrase"
+    (tmp_path / "preferences.json").write_text(json.dumps(dict(games=old)), encoding="utf8")
+    prefs = Preferences(tmp_path)
+    assert not prefs.warning
+    games = prefs.data["games"]
+    assert games["league"]["cues"]["Assist"] == "my custom phrase"
+    assert not games["valorant"]["enabled"]
+    games["apex"].update(confirm=True, zone="Lower", cooldown=3)
+    validate_games(games)
+    reader = Banners(games["apex"], lambda a: "Knocked down" if a.min() else "")
+    hud = np.ones((20, 10, 3), dtype=np.uint8)
+    hud[:10] = 0
+    assert reader.score(hud)[0] == 0
+    assert reader.score(hud) == (1.0, "KO")
+    assert reader.score(hud * 0)[0] == 0
+    assert reader.score(hud)[0] == 0
+    for key in ("apex", "fortnite"):
+        read = Banners(games[key] | dict(zone="Default", confirm=False), lambda s: s)
+        for line in ["You were eliminated", "Knocked down by enemy", "Eliminated by someone"]:
+            assert read.score(line)[0] == 0
+    games["valorant"]["zone"] = "all"
+    with pytest.raises(ValueError):
+        validate_games(games)

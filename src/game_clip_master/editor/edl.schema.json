@@ -100,6 +100,8 @@
         "Geek"
       ]
     },
+    "title": {"type": "string", "maxLength": 100, "not": {"pattern": "[\\u0000-\\u001f]"}},
+    "description": {"type": "string", "maxLength": 600, "not": {"pattern": "\\u0000"}},
     "include_captions": {"type": "boolean"},
     "video_codec": {"enum": ["h264", "hevc", "av1"]},
     "encode_on": {"enum": ["auto", "cpu", "nvenc"]},

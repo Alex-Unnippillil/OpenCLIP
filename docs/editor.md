@@ -175,3 +175,9 @@ $cuts = & $gcm highlights .\round.mp4 --engine mobileclip2 --query "victory cele
 ```
 
 Use `gcm.exe` explicitly in PowerShell. Saved style, size, codec, encoder and vertical layout apply when their render flags are omitted. The last example assumes you saved a 9:16 edit. The portrait setting has no effect on a 16:9 edit.
+
+## Titles and descriptions
+
+Choose **Editor → Titles**, add context and select an installed local Ollama model. **Generate** drafts text from labels still inside the cuts, duration and your context. You can opt into visible captions or send up to three stills to a local vision model on loopback. The app excludes file paths from the prompt. Check your model service's own network settings. For in-process inference, install the optional `titles` extra in a source environment, select **llama.cpp** and choose a trusted instruct GGUF file. Neither option downloads a model.
+
+**Use event labels** builds a simple outline without inference. Review facts and any private details, edit the result, then **Copy text** or **Apply to MP4**. The title and description stay in the editable project and are embedded in the next MP4 as metadata. They are not burned onto the picture. Clear both fields and apply to remove them on future exports.

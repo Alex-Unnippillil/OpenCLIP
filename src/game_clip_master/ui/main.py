@@ -117,7 +117,7 @@ class Window(QMainWindow):
         glyph(bar, "shield", size=16)
         text(bar, "Local only", "small")
         bar.addStretch()
-        text(bar, "v0.6", "small")
+        text(bar, "v0.7", "small")
         right = box(gap=19)
         right.setContentsMargins(28, 24, 21, 15)
         full.addLayout(right, 1)
@@ -402,10 +402,12 @@ class Window(QMainWindow):
         self.restore_game(key)
 
     def edit_game(self, key):
+        from ..games import COOLDOWNS, ZONES
+
         dialog = QDialog(self)
         dialog.setWindowTitle(GAMES[key].name)
         dialog.setMinimumWidth(590)
-        form = box(dialog, pad=24, gap=12)
+        form = box(dialog, pad=16, gap=6)
         games = copy.deepcopy(self.values["games"])
         item = games[key]
         text(form, GAMES[key].name, "headline")
@@ -462,11 +464,22 @@ class Window(QMainWindow):
             text(bar, label).setMinimumWidth(100)
             fields[label] = QLineEdit(cues)
             bar.addWidget(fields[label])
+        bar = row(form, 5)
+        text(bar, "OCR area")
+        zone = choice(bar, list(ZONES), item["zone"])
+        confirm = check(bar, "Confirm twice", item["confirm"])
+        text(bar, "Cooldown (s)")
+        cooldown = choice(bar, list(map(str, COOLDOWNS)), str(item["cooldown"]))
         error = text(form, "", "watch", True)
 
         def save():
             item["path"] = path.text().strip()
             item["cues"] = {k: field.text() for k, field in fields.items()}
+            item.update(
+                zone=zone.currentText(),
+                confirm=confirm.isChecked(),
+                cooldown=int(cooldown.currentText()),
+            )
             try:
                 changes = {"games": games}
                 if key == "league":
