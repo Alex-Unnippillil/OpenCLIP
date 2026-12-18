@@ -49,6 +49,7 @@ def boot():
             "game_clip_master.ui.main",
             "game_clip_master.ui.audio",
             "game_clip_master.ui.tracking",
+            "game_clip_master.ui.review",
             "game_clip_master.updates",
         ):
             importlib.import_module(module)

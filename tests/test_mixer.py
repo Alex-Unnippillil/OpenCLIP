@@ -161,7 +161,8 @@ def test_editor_preview_and_reopen(tmp_path, monkeypatch):
     def choose(d):
         d.show()
         assert d.tracks["mic"].currentData() == 1
-        d.levels["game"].setValue(25)
+        d.faders["game"].setValue(25)
+        assert d.levels["game"].value() == 25
         d.isolate.setChecked(True)
         d.delays["voice"].setValue(0.6)
         d.duck.setChecked(True)

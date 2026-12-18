@@ -128,7 +128,7 @@ class TrackDialog(QDialog):
             else:
                 self.points, held, count = self.task.result()
                 self.note.setText(
-                    f"Held position on {held} of {count} samples. Scrub after applying to check the result."
+                    f"Held position on {held} of {count} samples. Apply and use Preview to check the result."
                 )
             self.go.setEnabled(True)
             self.apply.setEnabled(bool(self.points))

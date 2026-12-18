@@ -3,9 +3,9 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from PySide6.QtCore import QBuffer, QIODevice, QTimer, QUrl
+from PySide6.QtCore import QBuffer, QIODevice, Qt, QTimer, QUrl
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
-from PySide6.QtWidgets import QDialog, QDoubleSpinBox, QFileDialog, QLineEdit, QSpinBox
+from PySide6.QtWidgets import QDialog, QDoubleSpinBox, QFileDialog, QLineEdit, QSlider, QSpinBox
 
 from ..controls import Controls
 from ..editor import save, validate
@@ -40,7 +40,7 @@ class Mixer(QDialog):
         super().__init__(editor.app)
         self.editor = editor
         self.setWindowTitle("Audio mixer")
-        self.setFixedWidth(672)
+        self.setFixedWidth(764)
         form = box(self, pad=16, gap=9)
         header = row(form)
         text(header, "Audio mixer", "headline")
@@ -48,6 +48,7 @@ class Mixer(QDialog):
         text(header, "Across the whole sequence   ·   0% mutes a lane", "small")
         mix = editor.timeline.plan.get("mix", {})
         self.levels = {}
+        self.faders = {}
         self.tracks = {}
         self.files = {}
         self.delays = {}
@@ -58,7 +59,19 @@ class Mixer(QDialog):
             label.setSuffix(" %")
             label.setValue(mix.get(key, {}).get("volume", default))
             label.setAccessibleName(f"{key} volume")
-            label.setMinimumWidth(90)
+            label.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
+            label.setFixedWidth(76)
+            slider = QSlider(Qt.Orientation.Horizontal)
+            slider.setAccessibleName(f"{key} gain")
+            slider.setRange(0, 200)
+            slider.setValue(label.value())
+            slider.setMinimumWidth(76)
+            slider.setPageStep(5)
+            slider.setToolTip("Drag to adjust volume. The center is 100%.")
+            slider.valueChanged.connect(label.setValue)
+            label.valueChanged.connect(slider.setValue)
+            self.faders[key] = slider
+            bar.addWidget(slider, 2 if key not in EXTERNAL else 0)
             bar.addWidget(label)
             self.levels[key] = label
 
@@ -72,10 +85,11 @@ class Mixer(QDialog):
                 values = {-1: "Off"} | values
             self.tracks[key] = choice(bar, values, mix.get(key, {}).get("stream", min(values)))
             self.tracks[key].setAccessibleName(title + " stream")
-            bar.addStretch()
+            self.tracks[key].setMinimumWidth(155)
             volume(bar, key, 100)
         self.summary = text(sources, "Checking audio on this cut…", "small", True)
         overlays = panel(form, 12, 7)
+        text(overlays, "Local audio files    ·    Start time in seconds    ·    Volume", "small")
         for key, title in (("music", "Music"), ("voice", "Voiceover")):
             bar = row(overlays, 5)
             text(bar, title, "strong").setMinimumWidth(79)
@@ -84,11 +98,14 @@ class Mixer(QDialog):
             path.setReadOnly(True)
             path.setToolTip(path.text())
             self.files[key] = path
+            path.setMinimumWidth(120)
             bar.addWidget(path, 1)
             button(bar, "Browse", lambda k=key: self.browse(k), "compact")
             button(bar, "Clear", lambda k=key: self.set_file(k, ""), "ghost")
             delay = QDoubleSpinBox()
             delay.setRange(0, 86400)
+            delay.setButtonSymbols(QDoubleSpinBox.ButtonSymbols.NoButtons)
+            delay.setMinimumWidth(93)
             delay.setDecimals(3)
             delay.setSuffix(" s")
             delay.setValue(mix.get(key, {}).get("delay_ms", 0) / 1000)
@@ -123,7 +140,7 @@ class Mixer(QDialog):
         button(bar, "Apply mix", self.apply, "primary")
         self.player = QMediaPlayer(self)
         self.speaker = QAudioOutput(self)
-        self.speaker.setVolume(0.55)
+        self.speaker.setVolume(0.6)
         self.player.setAudioOutput(self.speaker)
         self.player.errorOccurred.connect(
             lambda: self.status.setText(self.player.errorString()[:130])
@@ -194,6 +211,15 @@ class Mixer(QDialog):
         if self.info and self.info.done():
             try:
                 count = self.info.result().audio_count
+                if count:
+                    for combo in self.tracks.values():
+                        for i in range(combo.count()):
+                            if combo.itemData(i) >= count:
+                                combo.model().item(i).setEnabled(False)
+                    if count == 1 and self.tracks["mic"].currentData() == -1:
+                        self.tracks["mic"].setToolTip(
+                            "This recording has one stream. Mute Game to use it as your mic."
+                        )
                 self.summary.setText(
                     f"Selected recording has {count} audio track{'s' if count != 1 else ''}. Stream numbers apply to every cut."
                 )

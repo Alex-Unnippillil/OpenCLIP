@@ -115,7 +115,7 @@ class Window(QMainWindow):
         bar = row(rail)
         bar.addSpacing(4)
         glyph(bar, "shield", size=16)
-        text(bar, "Local only", "small")
+        text(bar, "Local media", "small")
         bar.addStretch()
         text(bar, "v0.7", "small")
         right = box(gap=19)
@@ -857,7 +857,17 @@ class Window(QMainWindow):
         self.record.setText(" Stop" if self.busy == "Manual" else " Record")
         self.finish_button.setVisible(
             self.busy
-            in ("Manual", "Auto", "Import", "Window check", "Search", "Export", "Film", "Demo")
+            in (
+                "Manual",
+                "Auto",
+                "Import",
+                "Window check",
+                "Search",
+                "Export",
+                "Preview",
+                "Film",
+                "Demo",
+            )
         )
         self.finish_button.setText("Pause film" if self.busy == "Film" else "Stop")
         self.finish_button.setEnabled(True)
@@ -889,9 +899,10 @@ class Window(QMainWindow):
                     continue
                 if self.busy == "Manual":
                     self.elapsed.setText(clock(seconds))
-                if self.busy == "Export" and not self.controls.stop.is_set():
+                if self.busy in ("Export", "Preview") and not self.controls.stop.is_set():
+                    operation = "Preparing preview" if self.busy == "Preview" else "Exporting MP4"
                     self.status.setText(
-                        f"Exporting MP4   ·   {min(99, round(100 * seconds / max(total, 0.001)))}%"
+                        f"{operation}   ·   {min(99, round(100 * seconds / max(total, 0.001)))}%"
                     )
                 elif self.busy == "Search" and not self.controls.stop.is_set():
                     self.status.setText(f"Ranking highlights   ·   {clock(seconds)} analyzed")

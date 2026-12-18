@@ -5,7 +5,7 @@
 1. Open Game Clip Master and select **Capture → Try demo**. The app creates a 12-second flight scene with sound and three marked cuts. This uses the local renderer and leaves your screen and microphone alone.
 2. Press **Space** to play. Select **Solar crossing**, then **Event**. The playhead jumps to six seconds. Press **S** to split the shot, then **Ctrl+Z** to restore it.
 3. Choose **AI director → Use cuts** for a nine-second sequence. You can undo this change. Select a style and pause to check the framing.
-4. Set **Frame** to **9:16** for a vertical center crop or **16:9** to fit the landscape frame. Set **Size** to 720 for a quick preview, then **Export MP4**. Choose a new name. Select **Play export** or **Show folder** when it finishes.
+4. Set **Frame** to **9:16** for a vertical center crop or **16:9** to fit the landscape frame. Choose **Preview** to check the entire sequence, then **Export MP4**. Choose a new name. Select **Play export** or **Show folder** when it finishes.
 
 ![Qt editor displaying the original Skyline example and three cuts](screens/editor.png)
 
@@ -15,6 +15,7 @@
 
 | Control | What happens |
 | --- | --- |
+| Ctrl+P | Render a temporary preview with your framing, style, captions and audio. **Edit here** takes you back to the corresponding source frame. |
 | Space | Start or pause playback from the current position. Playback continues through later cuts. |
 | Seek bar | Scrub within the selected cut. The gold mark identifies its event where available. |
 | Sequence strip | Jump to a position in the assembled video. Short windows hide the strip to leave room for the player. |
@@ -26,7 +27,9 @@
 | Mute | Silence playback only. The exported audio stays intact. |
 | Stop during export | Cancel encoding and discard unfinished parts. |
 
-Playback shows the source. Paused previews include framing and the selected grade. Playback seeks depend on the decoder and can briefly pause when changing sources. Check the exported MP4 for final timing, audio and color. Export uses AAC where audio exists, with silent padding for cuts without audio in a mixed sequence.
+**Preview** builds a temporary H.264 copy at a 360-pixel short edge and the chosen frame rate, with the same edit decisions and audio filters as export. It uses local storage, can be stopped, and closes without adding a file to your library. Scrub or press Space in the preview to check timing. The final resolution and codec still come from your export settings.
+
+Normal playback shows the source. Paused previews include framing and the selected grade. Playback seeks depend on the decoder and can briefly pause when changing sources. Check the exported MP4 for final timing, audio and color. Export uses AAC where audio exists, with silent padding for cuts without audio in a mixed sequence.
 
 **Drafts** lists the ten most recent local autosaves and opens the full drafts folder. Applied changes and output settings save after a short delay and when changing projects or closing the app. Each newly opened edit gets a separate draft on modification. Pending In and Out fields require **Apply**. Use **Save a copy** to keep a named edit. Undo history lasts for the open session. Keep all referenced recordings in place.
 
@@ -184,11 +187,15 @@ Choose **Editor → Titles**, add context and select an installed local Ollama m
 
 ## Track a subject
 
+![Clicking the glider in the 9:16 crop guide](screens/track.png)
+
 Select a cut up to three minutes long. Choose **Track**, click a distinctive feature on the subject at the in point, then **Analyze → Apply 9:16**. The app follows the feature with local OpenCV optical flow and template matching at ten samples per second. It smooths horizontal motion and holds the last position on uncertain samples. You can review the hold count before applying. No model weights are required.
 
-Scrub while paused to check the moving crop. Playback shows the original source. Check the encoded result with **Play export**. Trims and splits keep source-time keyframes. Re-track after scene changes or occlusions. Undo restores the cut's previous keyframes. **MP4 settings → Follow tracked subjects** applies across the sequence and centers untracked cuts. Choose **Full frame** if critical HUD elements fall outside the crop.
+Scrub while paused to check the moving crop. Playback shows the original source. Watch the full crop under **Preview** or check the final result with **Play export**. Trims and splits keep source-time keyframes. Re-track after scene changes or occlusions. Undo restores the cut's previous keyframes. **MP4 settings → Follow tracked subjects** applies across the sequence and centers untracked cuts. Choose **Full frame** if critical HUD elements fall outside the crop.
 
 ## Audio mixer
+
+![The mixer with game and microphone streams and local audio controls](screens/mix.png)
 
 Open **Editor → Audio**. Choose the recorded game stream, then optionally a separate microphone stream such as a second OBS audio track. The same track numbers apply to all recordings. They follow trims, cuts and reordering. A silent source gets silence. A missing numbered track on a recording with audio stops export so you can correct the selection. If the main stream already contains your mic, adding it again can cause echo.
 

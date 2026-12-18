@@ -366,6 +366,10 @@ class Library:
         )
         self.format_button.setToolTip("MP4 settings · Codec, hardware encoder and vertical framing")
         self.format_button.setAccessibleName("MP4 settings")
+        self.preview_button = button(actions, "Preview", self.review, "compact", "play")
+        self.preview_button.setToolTip(
+            "Watch the assembled edit with framing, color, captions and audio (Ctrl+P)"
+        )
         self.export_button = button(actions, "Export MP4", self.export, "primary", "share")
         self.hint = text(
             options, "Choose a local recording or open a saved edit list.", "small", True
@@ -379,6 +383,7 @@ class Library:
             ("I", lambda: self.mark(0)),
             ("O", lambda: self.mark(1)),
             ("Ctrl+Z", self.undo),
+            ("Ctrl+P", self.review),
             ("Ctrl+Y", lambda: self.undo(True)),
             ("Ctrl+Shift+Z", lambda: self.undo(True)),
             ("Ctrl+Shift+S", self.save_plan),
@@ -422,6 +427,7 @@ class Library:
             self.transport.play,
             self.transport.sound,
             self.format_button,
+            self.preview_button,
             self.export_button,
             self.apply,
             self.split_button,
@@ -472,7 +478,7 @@ class Library:
                     self.timeline.clips[i] = updated
                 self.rebuild(i)
                 self.app.status.setText(
-                    "Scrub to check the crop. Playback shows the original source."
+                    "Scrub to check the crop or press Ctrl+P for a rendered preview."
                     if dialog.points
                     else "Tracking removed from this cut."
                 )
@@ -750,7 +756,7 @@ class Library:
             self.hint.setText(f"{label}    ·    {clip['moment']:.3f} s{where}{score}")
         else:
             self.hint.setText(
-                "Space plays the sequence   ·   I / O set points   ·   S splits   ·   Pause to see framing and style"
+                "Space plays the sequence   ·   I / O set points   ·   S splits   ·   Ctrl+P previews your edits"
             )
 
     def cancel_still(self):
@@ -855,17 +861,43 @@ class Library:
                 except (OSError, ValueError) as exc:
                     self.app.status.setText(str(exc))
 
-    def export(self, path=None):
-        if not self.timeline:
-            self.app.status.setText("Open a clip before exporting.")
-            return
+    def ready_to_render(self):
+        if not self.timeline or self.app.busy:
+            return False
         if not self.reviewed_mix and "mix" in self.timeline.plan:
             mix = self.timeline.plan["mix"]
             if any(key in mix and mix[key]["volume"] for key in ("voice", "music", "mic")):
-                self.app.status.setText("Review the saved audio mix before exporting.")
+                self.app.status.setText("Review the saved audio mix before rendering.")
                 self.audio()
-                if not self.reviewed_mix:
-                    return
+                return self.reviewed_mix
+        return True
+
+    def review(self):
+        from .review import Review, build_preview
+
+        if not self.ready_to_render():
+            return
+        plan = self.timeline.plan | dict(
+            aspect_ratio=self.ratio.currentText(),
+            style=self.style.currentText(),
+            output_fps=self.fps.currentData(),
+        )
+
+        def show(folder):
+            with folder:
+                dialog = Review(self, plan, folder)
+                if dialog.exec():
+                    index, position = dialog.point
+                    self.list.setCurrentRow(index)
+                    self.transport.scrub.setValue(position)
+                dialog.deleteLater()
+            self.app.status.setText("Preview closed. Your edit is ready.")
+
+        self.app.run("Preview", lambda: build_preview(plan, self.app.controls), show)
+
+    def export(self, path=None):
+        if not self.ready_to_render():
+            return
         if not path:
             path, _ = QFileDialog.getSaveFileName(
                 self.app,

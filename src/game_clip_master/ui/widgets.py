@@ -63,6 +63,9 @@ QListWidget {padding:3px;}
 QListWidget::item:hover {background:#1c2c3a;}
 QListWidget::item {padding:8px 5px;border-radius:5px;}
 QListWidget::item:selected {background:#274749;}
+QSlider::groove:horizontal {height:5px;background:#353e55;border-radius:2px;}
+QSlider::sub-page:horizontal {background:#6be5cc;border-radius:2px;}
+QSlider::handle:horizontal {width:12px;margin:-4px 0;background:#f3fffc;border-radius:6px;}
 QScrollArea {background:transparent;border:0;}
 QScrollBar:vertical {background:transparent;width:9px;margin:2px;}
 QScrollBar::handle:vertical {background:#374057;min-height:32px;border-radius:4px;}
