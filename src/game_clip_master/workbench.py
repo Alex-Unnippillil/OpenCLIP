@@ -52,6 +52,7 @@ def initial(home):
         detector="On-screen text",
         device="cpu",
         monitor=0,
+        obs_folder="",
         input_id=None,
         hotkey=True,
         league_root="",
@@ -60,6 +61,10 @@ def initial(home):
 
 def validate(values):
     validate_games(values["games"])
+    if not isinstance(values["obs_folder"], str) or (
+        values["obs_folder"] and not local_path(values["obs_folder"]).is_absolute()
+    ):
+        raise ValueError("Use a local OBS recording folder")
     if values["league_root"]:
         root = local_path(values["league_root"])
         if not root.is_absolute() or root.suffix.lower() not in (".crt", ".pem"):

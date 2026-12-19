@@ -45,6 +45,7 @@ from ..workbench import (
 from .art import MINT, Hero, StyleTile, icon
 from .imports import VIDEOS, find_highlights, legion_dialog
 from .library import Library
+from .obs import ObsPanel
 from .widgets import CSS, box, button, check, choice, glyph, page, panel, row, text
 
 PAGES = {
@@ -240,7 +241,7 @@ class Window(QMainWindow):
         return combo
 
     def capture_page(self, layout):
-        hero = Hero()
+        self.hero = hero = Hero()
         hero.setMinimumHeight(186)
         layout.addWidget(hero)
         left = box(hero, pad=24, gap=9)
@@ -252,11 +253,15 @@ class Window(QMainWindow):
             bar, "Game events", lambda: self.show_page("Game events"), "compact"
         )
         self.demo_button = button(bar, "Try demo", self.demo, "compact")
-        text(left, "Automatic highlights", "hero")
+        text(left, "Capture highlights", "hero")
         self.summary = text(left, "", "sub", True)
         left.addSpacing(6)
         bar = row(left)
-        self.arm = button(bar, " Enable auto capture", self.toggle_auto, "primary", "play")
+        self.capture_actions = bar
+        self.obs_button = button(bar, " OBS Replay", lambda: self.obs.setup(), "primary", "play")
+        self.obs_button.setToolTip("Use the native OBS Studio encoder and audio tracks")
+        self.locked.append(self.obs_button)
+        self.arm = button(bar, " Enable auto capture", self.toggle_auto)
         self.replay = button(bar, "Instant replay", self.start_replay)
         self.replay.setToolTip("Keep only marked moments on the selected monitor")
         self.locked.append(self.replay)
@@ -265,6 +270,7 @@ class Window(QMainWindow):
         )
         self.locked.append(self.demo_button)
         bar.addStretch()
+        self.obs = ObsPanel(self, layout)
         styles = panel(layout, pad=17, gap=10)
         bar = row(styles)
         text(bar, "Clip style", "headline")
@@ -277,7 +283,9 @@ class Window(QMainWindow):
             tile.setChecked(name == self.values["style"])
             bar.addWidget(tile, 1)
             self.tiles[name] = tile
-        group = row(layout, 16)
+        self.local_panels = QWidget()
+        layout.addWidget(self.local_panels)
+        group = box(self.local_panels, horizontal=True, gap=16)
         self.capture_columns = group
         auto = panel(group, pad=18, gap=13)
         head = row(auto)
@@ -337,6 +345,13 @@ class Window(QMainWindow):
         )
         width = self.stack.width() - gutter
         direction = QBoxLayout.Direction
+        actions = self.capture_actions
+        buttons = [actions.itemAt(i) for i in range(actions.count()) if actions.itemAt(i).widget()]
+        actions.setDirection(
+            direction.TopToBottom
+            if sum(b.minimumSize().width() for b in buttons) + 2 * actions.spacing() + 48 > width
+            else direction.LeftToRight
+        )
         group.setDirection(
             direction.TopToBottom if required + group.spacing() > width else direction.LeftToRight
         )
@@ -968,6 +983,7 @@ class Window(QMainWindow):
         if not self.busy:
             self.state.setText("STANDBY")
             self.elapsed.setText("00:00:00")
+        self.obs.update()
 
     def stop(self):
         self.controls.stop.set()
@@ -1046,6 +1062,7 @@ class Window(QMainWindow):
             event.ignore()
             return
         self.tray.hide()
+        self.obs.close()
         self.library.close()
         self.executor.shutdown(wait=False)
         event.accept()

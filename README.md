@@ -26,6 +26,8 @@ Double-click **Game-Clip-Master.cmd** or run `.\.venv-gcm\Scripts\gcm.exe deskto
 
 | Goal | Where to start |
 | --- | --- |
+| Keep just the last play using OBS hardware encoding | [Capture → OBS Replay](docs/obs.md) |
+| Save moments with motion or a local scene prompt | [Capture → Instant replay](#instant-replay-in-the-desktop) |
 | Draft a title and description | [Editor → Titles](docs/editor.md#titles-and-descriptions) |
 | Make a montage without downloads | **Import video → Find highlights → Motion + audio** |
 | Find moments by description | **Settings → Search models**, then **Editor → Find highlights** |
