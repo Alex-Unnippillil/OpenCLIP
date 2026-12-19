@@ -1,14 +1,13 @@
 """Cut-aware native playback. Paused frames use the same framing and grade as export."""
 
-from bisect import bisect_right
-from pathlib import Path
+from time import perf_counter
 
 from PySide6.QtCore import Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QPainter, QPixmap
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer, QVideoSink
-from PySide6.QtWidgets import QLabel, QSizePolicy, QSlider, QWidget
+from PySide6.QtWidgets import QLabel, QSizePolicy, QSlider
 
-from ..editor.captions import at, sequence
+from ..editor.captions import at
 from ..media import VIDEO, local_path
 from .art import MINT
 from .widgets import button, row, text
@@ -21,6 +20,7 @@ def timecode(ms):
 
 class Scrubber(QSlider):
     marker = None
+    accent = MINT
 
     def __init__(self):
         super().__init__(Qt.Orientation.Horizontal)
@@ -46,7 +46,7 @@ class Scrubber(QSlider):
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor("#353e55"))
             p.drawRoundedRect(7, 9, self.width() - 14, 6, 3, 3)
-            p.setBrush(QColor(MINT))
+            p.setBrush(QColor(self.accent))
             p.drawRoundedRect(7, 9, x - 7, 6, 3, 3)
             if self.marker is not None and self.minimum() <= self.marker <= self.maximum():
                 p.fillRect(self.point(self.marker) - 1, 3, 3, 18, QColor("#ffbf74"))
@@ -89,6 +89,9 @@ class Transport:
         self.player.mediaStatusChanged.connect(self.status)
         self.player.errorOccurred.connect(self.error)
         self.playing = False
+        self.advancing = False
+        self.next_paint = 0
+        self.frames_shown = self.frames_skipped = 0
         self.last = None
         self.seek_target = None
         self.debounce = QTimer(self.app, singleShot=True, interval=85)
@@ -130,8 +133,9 @@ class Transport:
 
     def set_clip(self, c, position=None):
         self.pause(False)
-        self.player.stop()
-        self.player.setSource(QUrl())
+        if self.player.source() != QUrl.fromLocalFile(c["source"]):
+            self.player.stop()
+            self.player.setSource(QUrl())
         self.last = None
         start, end = round(c["start"] * 1000), round(c["end"] * 1000)
         self.scrub.blockSignals(True)
@@ -150,7 +154,7 @@ class Transport:
         self.scrub.blockSignals(False)
         self.time.setText(timecode(self.scrub.value()))
         self.show_caption()
-        self.editor.sequence.update()
+        self.editor.sequence.follow()
 
     def show_caption(self):
         clip = self.editor.current()
@@ -212,6 +216,7 @@ class Transport:
             return
         self.debounce.stop()
         self.editor.cancel_still()
+        self.next_paint = 0
         self.playing = True
         self.play.setText("Pause")
         self.mode.setText("Source playback")
@@ -244,8 +249,18 @@ class Transport:
 
     def frame(self, frame):
         if self.playing and frame.isValid() and self.seek_target is None:
+            now = perf_counter()
+            cap = self.app.values["preview_fps"]
+            if cap and now + 0.002 < self.next_paint:
+                self.frames_skipped += 1
+                return
+            if cap:
+                self.next_paint = (
+                    now + 1 / cap if now - self.next_paint > 1 / cap else self.next_paint + 1 / cap
+                )
             image = frame.toImage()
             if not image.isNull():
+                self.frames_shown += 1
                 self.show(QPixmap.fromImage(image))
 
     def resize_frame(self):
@@ -280,7 +295,11 @@ class Transport:
         self.pause(False)
         self.display(self.scrub.maximum())
         if self.editor.list.currentRow() + 1 < self.editor.list.count():
-            self.editor.list.setCurrentRow(self.editor.list.currentRow() + 1)
+            self.advancing = True
+            try:
+                self.editor.list.setCurrentRow(self.editor.list.currentRow() + 1)
+            finally:
+                self.advancing = False
             self.toggle()
         else:
             self.editor.request_frame()
@@ -290,86 +309,3 @@ class Transport:
         self.player.stop()
         self.player.setSource(QUrl())
         self.last = None
-
-
-class SequenceMap(QWidget):
-    """Seek in export time even when cuts come from different recordings."""
-
-    def __init__(self, editor):
-        super().__init__()
-        self.editor = editor
-        self.setFixedHeight(62)
-        self.setAccessibleName("Sequence in export order")
-        self.setToolTip(
-            "Click anywhere to select a cut and seek to its position in the final video."
-        )
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.hide()
-        self.times = []
-
-    def rebuild(self):
-        self.times = [0.0]
-        for c in self.editor.timeline.clips:
-            self.times.append(self.times[-1] + c["end"] - c["start"])
-        self.cues = list(sequence(self.editor.timeline.clips))
-        self.show()
-        self.update()
-
-    def paintEvent(self, event):
-        if not self.times or not (clip := self.editor.current()):
-            return
-        selected = self.editor.list.currentRow()
-        scale = (self.width() - 4) / self.times[-1]
-        with QPainter(self) as p:
-            p.setRenderHint(QPainter.RenderHint.Antialiasing)
-            font = p.font()
-            font.setPixelSize(11)
-            p.setFont(font)
-            for tick in range(6):
-                x = round((self.width() - 4) * tick / 5) + 2
-                t = self.times[-1] * tick / 5
-                p.setPen(QColor("#a8b3c9"))
-                label = f"{int(t // 60):02}:{t % 60:04.1f}"
-                p.drawText(
-                    min(x, self.width() - p.fontMetrics().horizontalAdvance(label)), 12, label
-                )
-                p.fillRect(x, 16, 1, 4, QColor("#6c7890"))
-            for i, c in enumerate(self.editor.timeline.clips):
-                x = round(self.times[i] * scale) + 2
-                w = max(1, round(self.times[i + 1] * scale) + 2 - x - 3)
-                active = i == selected
-                p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(QColor("#28665f" if active else ("#313552" if i % 2 else "#26334d")))
-                p.drawRoundedRect(x, 23, w, 34, 5, 5)
-                p.fillRect(x + 2, 24, max(0, w - 4), 2, QColor(MINT if active else "#9b93dc"))
-                if w > 32:
-                    p.setPen(QColor("#ddfdf7" if active else "#d7deed"))
-                    label = f"{i + 1:02}    " + c.get("label", Path(c["source"]).name)
-                    p.drawText(
-                        x + 8,
-                        45,
-                        p.fontMetrics().elidedText(label, Qt.TextElideMode.ElideRight, w - 16),
-                    )
-            for cue in self.cues:
-                p.fillRect(
-                    2 + round(cue.start * scale),
-                    58,
-                    max(1, round((cue.end - cue.start) * scale) - 1),
-                    3,
-                    QColor("#ffc56a"),
-                )
-            time = self.times[selected] + self.editor.transport.scrub.value() / 1000 - clip["start"]
-            pos = max(2, min(self.width() - 2, 2 + round(time * scale)))
-            p.fillRect(pos - 1, 17, 2, 45, QColor("white"))
-            p.fillRect(pos - 4, 17, 8, 4, QColor("white"))
-
-    def mousePressEvent(self, event):
-        if not self.times or event.button() != Qt.MouseButton.LeftButton:
-            return
-        seconds = max(0, (event.position().x() - 2) / (self.width() - 4)) * self.times[-1]
-        index = min(len(self.times) - 2, bisect_right(self.times, seconds) - 1)
-        self.editor.transport.pause()
-        self.editor.list.setCurrentRow(index)
-        self.editor.transport.scrub.setValue(
-            round(1000 * (self.editor.current()["start"] + seconds - self.times[index]))
-        )

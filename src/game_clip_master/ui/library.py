@@ -1,5 +1,6 @@
 """Non-destructive media library with asynchronous thumbnail generation."""
 
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
@@ -27,7 +28,8 @@ from ..media import VIDEO, local_path, probe
 from ..storage import Store
 from ..styles import STYLES
 from .imports import VIDEOS, find_highlights
-from .playback import SequenceMap, Transport
+from .playback import Transport
+from .sequence import SequenceMap
 from .widgets import box, button, choice, clear, panel, row, text
 
 
@@ -51,6 +53,9 @@ class Library:
         self.autosave = QTimer(window, singleShot=True, interval=400)
         self.autosave.timeout.connect(self.flush_draft)
         self.durations = {}
+        self.stills = OrderedDict()
+        self.cache_hits = self.cache_misses = 0
+        self.frame_key = None
         self.grid_columns = 3
         self.items = []
         self.page = 0
@@ -176,12 +181,16 @@ class Library:
                     if not pix.loadFromData(future.result()):
                         raise ValueError
                     if widget is self.poster:
+                        if self.frame_key:
+                            self.stills[self.frame_key] = pix
+                            if len(self.stills) > 12:
+                                self.stills.popitem(last=False)
                         self.transport.show(pix)
                     elif isinstance(widget, tuple):
                         if len(self.thumbs) >= 60:
                             self.thumbs.pop(next(iter(self.thumbs)))
                         self.thumbs[widget] = QIcon(pix)
-                        if self.timeline:
+                        if self.timeline and self.app.values["show_thumbs"]:
                             for i, c in enumerate(self.timeline.clips):
                                 if widget == (c["source"], c["start"]):
                                     self.list.item(i).setIcon(self.thumbs[widget])
@@ -307,6 +316,11 @@ class Library:
         self.redo_button.setToolTip("Redo edit (Ctrl+Y)")
         self.undo_button.setAccessibleName("Undo")
         self.redo_button.setAccessibleName("Redo")
+        self.timeline_button = button(bar, "Timeline", self.toggle_timeline, "compact")
+        self.timeline_button.setCheckable(True)
+        self.timeline_button.setToolTip(
+            "Show or hide the timeline. Select Auto in Customize to follow window height."
+        )
         bar.addStretch()
         self.tool_groups = row(self.toolbar, 7)
         bar = row(self.tool_groups, 7)
@@ -380,7 +394,7 @@ class Library:
         area.setStretch(0, 2)
         area.setStretch(1, 3)
         self.sequence = SequenceMap(self)
-        layout.addWidget(self.sequence)
+        layout.addWidget(self.sequence.panel)
         options = panel(layout, 12, 9)
         self.export_row = row(options, 8)
         self.export_options = row(self.export_row, 8)
@@ -447,8 +461,29 @@ class Library:
             if group is self.tool_groups and width < 850:
                 wrap = True
             group.setDirection(direction.TopToBottom if wrap else direction.LeftToRight)
-        self.sequence.setVisible(self.app.height() >= 730 and bool(self.timeline))
+        self.show_timeline()
         self.transport.resize_frame()
+
+    def toggle_timeline(self):
+        self.app.update_pref(
+            "timeline_view", "Always" if self.timeline_button.isChecked() else "Hidden"
+        )
+        self.show_timeline()
+        if self.timeline_button.isChecked():
+            QTimer.singleShot(0, self.reveal_timeline)
+
+    def reveal_timeline(self):
+        self.app.views["Editor"].ensureWidgetVisible(self.sequence, 0, 8)
+
+    def show_timeline(self):
+        mode = self.app.values["timeline_view"]
+        self.sequence.panel.setVisible(
+            bool(self.timeline)
+            and (mode == "Always" or (mode == "Auto" and self.app.height() >= 730))
+        )
+
+        self.timeline_button.setChecked(not self.sequence.panel.isHidden())
+        self.timeline_button.setEnabled(bool(self.timeline))
 
     def controls(self):
         i = self.list.currentRow()
@@ -743,7 +778,9 @@ class Library:
                 self.flush_draft()
             self.draft = None
             self.transport.close()
+            self.sequence.zoom = 1
             self.timeline = plan
+            self.durations.clear()
             self.reviewed_mix = False
             self.format_label()
             self.ratio.blockSignals(True)
@@ -786,14 +823,14 @@ class Library:
         self.total.setText(f"{count} cut{'s' if count != 1 else ''}    /    {total:.2f} seconds")
         self.list.blockSignals(False)
         self.sequence.rebuild()
-        self.sequence.setVisible(self.app.height() >= 730)
+        self.show_timeline()
         self.new_position = position
         self.list.setCurrentRow(index)
         self.reload_thumbs.start()
         self.schedule_draft()
 
     def thumbnails(self):
-        if not self.timeline or not self.list.isVisible():
+        if not self.timeline or not self.list.isVisible() or not self.app.values["show_thumbs"]:
             return
         # Decode only visible rows. Keep icons bounded when browsing long sessions.
         first = max(0, self.list.indexAt(QPoint(2, 6)).row())
@@ -817,13 +854,15 @@ class Library:
             and Path(clip["source"]) not in self.pending.values()
         ):
             self.pending[self.workers.submit(probe, clip["source"])] = Path(clip["source"])
+            self.timer.start(50)
         self.fields[0].setValue(clip["start"])
         self.fields[1].setValue(clip["end"])
         self.transport.set_clip(clip, self.new_position)
         self.fit_editor(self.app.stack.width() - 28)
         self.new_position = None
-        self.poster.setText("Loading preview…")
-        self.request_frame()
+        if not self.transport.advancing:
+            self.poster.setText("Loading preview…")
+            self.request_frame()
         if "moment" in clip:
             label = clip.get("label", "Event")
             label = label[:65] + ("…" if len(label) > 65 else "")
@@ -846,6 +885,27 @@ class Library:
             return
         self.cancel_still()
         pos = self.transport.scrub.value() / 1000
+        try:
+            info = Path(clip["source"]).stat()
+            self.frame_key = (
+                clip["source"],
+                info.st_mtime_ns,
+                info.st_size,
+                clip["start"],
+                pos,
+                self.style.currentText(),
+                self.ratio.currentText(),
+                self.timeline.plan.get("portrait_fit", "crop"),
+                repr(clip.get("track")),
+            )
+        except OSError:
+            self.frame_key = None
+        if self.frame_key in self.stills:
+            self.cache_hits += 1
+            self.stills.move_to_end(self.frame_key)
+            self.transport.show(self.stills[self.frame_key])
+            return
+        self.cache_misses += 1
         self.pending[
             self.workers.submit(
                 still,

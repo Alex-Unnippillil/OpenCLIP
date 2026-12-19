@@ -7,9 +7,10 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from queue import Empty, SimpleQueue
+from time import perf_counter
 
 from PySide6.QtCore import QSize, QTimer
-from PySide6.QtGui import QFont
+from PySide6.QtGui import QFont, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QBoxLayout,
     QDialog,
@@ -43,11 +44,13 @@ from ..workbench import (
     scan_game,
     watch,
 )
+from .appearance import COLORS, Customize, apply_workspace
 from .art import MINT, Hero, StyleTile, icon
+from .diagnostics import DebugPanel, Diagnostics
 from .imports import VIDEOS, find_highlights, legion_dialog
 from .library import Library
 from .obs import ObsPanel
-from .widgets import CSS, box, button, check, choice, glyph, page, panel, row, text
+from .widgets import box, button, check, choice, glyph, page, panel, row, text
 
 PAGES = {
     "Capture": "Record full sessions or save just the moments that matter.",
@@ -65,6 +68,8 @@ def clock(seconds):
 
 
 class Window(QMainWindow):
+    version = "0.10.0"
+
     def __init__(self, home):
         super().__init__()
         self.pref = Preferences(home)
@@ -81,7 +86,13 @@ class Window(QMainWindow):
         self.setMinimumSize(984, 630)
         self.resize(1230, 776)
         self.setFont(QFont("Segoe UI" if sys.platform == "win32" else "DejaVu Sans"))
-        self.setStyleSheet(CSS)
+        self.accent = COLORS[self.values["accent"]]
+        self.diagnostics = Diagnostics(self)
+        self.debug_panel = None
+        self.stats_timer = QTimer(self, interval=1000)
+        self.stats_timer.timeout.connect(self.show_stats)
+        self.debug_shortcut = QShortcut(QKeySequence("Ctrl+Shift+D"), self)
+        self.debug_shortcut.activated.connect(self.debug)
         self.tray = QSystemTrayIcon(self.windowIcon(), self)
         self.tray.setToolTip("Game Clip Master")
         if QSystemTrayIcon.isSystemTrayAvailable():
@@ -89,7 +100,7 @@ class Window(QMainWindow):
         root = QWidget()
         self.setCentralWidget(root)
         full = box(root, horizontal=True, gap=0)
-        strip = QFrame()
+        self.strip = strip = QFrame()
         strip.setObjectName("rail")
         strip.setFixedWidth(202)
         full.addWidget(strip)
@@ -97,10 +108,10 @@ class Window(QMainWindow):
         rail.setContentsMargins(15, 25, 15, 18)
         logo = row(rail, 9)
         glyph(logo, "brand", size=29)
-        text(logo, "Clip Master", "headline")
+        self.rail_labels = [text(logo, "Clip Master", "headline")]
         logo.addStretch()
         rail.addSpacing(25)
-        text(rail, "   WORKSPACE", "section")
+        self.rail_labels.append(text(rail, "   WORKSPACE", "section"))
         rail.addSpacing(4)
         self.nav = {}
         for name in PAGES:
@@ -119,9 +130,9 @@ class Window(QMainWindow):
         bar = row(rail)
         bar.addSpacing(4)
         glyph(bar, "shield", size=16)
-        text(bar, "Local media", "small")
+        self.rail_labels.append(text(bar, "Local media", "small"))
         bar.addStretch()
-        text(bar, "v0.9.0", "small")
+        self.rail_labels.append(text(bar, "v" + self.version, "small"))
         right = box(gap=19)
         right.setContentsMargins(28, 24, 21, 15)
         full.addLayout(right, 1)
@@ -130,10 +141,14 @@ class Window(QMainWindow):
         top.addLayout(captions, 1)
         self.heading = text(captions, "Capture", "display")
         self.subtitle = text(captions, PAGES["Capture"], "sub", True)
+        self.customize_button = button(top, "Customize", self.customize, "compact", "Settings")
+        self.customize_button.setToolTip("Change appearance, layout, timeline and playback")
+        self.locked.append(self.customize_button)
         self.import_button = button(top, " Import video", self.import_file, "", "import")
         self.locked.append(self.import_button)
         self.stack = QStackedWidget()
         right.addWidget(self.stack, 1)
+        self.stats = text(right, "", "small", True)
         footer = row(right)
         glyph(footer, "dot", size=16)
         self.status = text(footer, self.pref.warning or "Ready to capture", "sub", True)
@@ -178,8 +193,48 @@ class Window(QMainWindow):
             builder(layout)
             if name != "Editor":
                 layout.addStretch()
-        self.show_page("Capture")
+        apply_workspace(self, initialize=True)
+        self.show_page(self.values["startup"])
+        if not self.pref.warning and self.values["startup"] != "Capture":
+            self.status.setText("Ready")
         self.describe()
+
+    def customize(self):
+        Customize(self).exec()
+
+    def show_stats(self):
+        data = self.diagnostics.snapshot()
+        metrics = [data["task"]]
+        if "app_cpu_percent" in data:
+            metrics.append(f"App CPU {data['app_cpu_percent']}%")
+        if "app_ram_mib" in data:
+            metrics.append(f"{data['app_ram_mib']} MiB")
+        if "encoder" in data:
+            metrics.extend(
+                [
+                    data["encoder"],
+                    f"{data['repeated_frames']} repeated frames",
+                    f"{data.get('skipped_samples', 0)} skipped samples",
+                    f"{data['audio_warnings']} audio warnings",
+                ]
+            )
+        else:
+            metrics.extend(
+                [
+                    f"{data['cache_hits']} preview hits",
+                    f"{data['preview_pending']} pending",
+                    f"{data['preview_frames_limited']} preview frames limited",
+                ]
+            )
+        self.stats.setText("     ·     ".join(metrics))
+
+    def debug(self):
+        if self.debug_panel is None:
+            self.debug_panel = DebugPanel(self)
+        self.debug_panel.refresh()
+        self.debug_panel.show()
+        self.debug_panel.raise_()
+        self.debug_panel.activateWindow()
 
     @property
     def values(self):
@@ -198,7 +253,7 @@ class Window(QMainWindow):
         self.subtitle.setText(PAGES[name])
         for key, b in self.nav.items():
             b.setChecked(key == name)
-            b.setIcon(icon(key, MINT if key == name else "#9eacc4"))
+            b.setIcon(icon(key, self.accent if key == name else "#9eacc4"))
         self.stack.setCurrentWidget(self.views[name])
         if name == "Clip library":
             self.library.refresh()
@@ -265,7 +320,9 @@ class Window(QMainWindow):
         self.locked.append(self.obs_button)
         self.arm = button(bar, " Enable auto capture", self.toggle_auto)
         self.replay = button(bar, "Instant replay", self.start_replay)
-        self.replay.setToolTip("Keep only marked moments on the selected monitor")
+        self.replay.setToolTip(
+            "Keep only marked moments, activity or prompt matches from the selected monitor"
+        )
         self.locked.append(self.replay)
         self.demo_button.setToolTip(
             "Create an original 12-second sample with audio. No recording required."
@@ -274,6 +331,7 @@ class Window(QMainWindow):
         bar.addStretch()
         self.obs = ObsPanel(self, layout)
         styles = panel(layout, pad=17, gap=10)
+        self.style_panel = styles.parentWidget()
         bar = row(styles)
         text(bar, "Clip style", "headline")
         bar.addStretch()
@@ -337,6 +395,9 @@ class Window(QMainWindow):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        self.reflow()
+
+    def reflow(self):
         if not hasattr(self, "capture_columns"):
             return
         if hasattr(self.library, "sequence"):
@@ -693,7 +754,16 @@ class Window(QMainWindow):
 
     def system_page(self, layout):
         card = panel(layout)
-        text(card, "Local checks", "headline")
+        top = row(card)
+        text(top, "Local checks", "headline")
+        top.addStretch()
+        button(top, "Diagnostics   Ctrl+Shift+D", self.debug, "compact", "System")
+        text(
+            card,
+            "Inspect task timings, capture warnings and preview performance. Enable the live bar in Customize.",
+            "small",
+            True,
+        )
         bar = row(card)
         for title, args in [
             ("Check hardware", ["doctor", "--probe-encoders"]),
@@ -1039,6 +1109,7 @@ class Window(QMainWindow):
         self.library.transport.pause()
         self.play_export.hide()
         self.locate_export.hide()
+        self.diagnostics.started = perf_counter()
         self.busy = name
         self.controls = Controls(lambda t, s, n: self.messages.put(("progress", (t, s, n))))
         self.status.setText(f"{name} starting…")
@@ -1154,6 +1225,7 @@ class Window(QMainWindow):
             elif key == "cinema":
                 self.status.setText(value)
             elif key == "saved":
+                self.diagnostics.record("Game session", value)
                 if value["events"]:
                     self.last_game_session = value
                     self.status.setText(f"Saved {value['events']} clips")
@@ -1171,13 +1243,17 @@ class Window(QMainWindow):
         if not self.task.done():
             return
         self.timer.stop()
+        operation = self.busy
         task, self.task = self.task, None
         self.busy = ""
         self.set_busy()
         try:
             self.status.setText("Done")
-            self.callback(task.result())
+            result = task.result()
+            self.callback(result)
+            self.diagnostics.record(operation, result)
         except Exception as exc:
+            self.diagnostics.record(operation, self.controls.metrics, error=exc)
             self.status.setText(str(exc)[:175])
             self.log.setPlainText(str(exc))
 

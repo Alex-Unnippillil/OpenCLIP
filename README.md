@@ -2,9 +2,11 @@
 
 Independent, local-first Windows gaming and AI video workstation. Not affiliated with Lenovo or OpenCLIP maintainers. No proprietary Lenovo files, models or assets are redistributed.
 
-![Game Clip Master 0.9 editing the built-in Skyline flight sequence](docs/screens/editor.png)
+![Game Clip Master 0.10 editing the built-in Skyline flight sequence](docs/screens/editor.png)
 
 **Keep the last play.** Open [Capture → OBS Replay](docs/obs.md) and use your OBS save hotkey. Pick the replays you want and choose **Edit selected**. Use [AI reel](docs/editor.md#build-a-highlight-reel) to pick moments across those clips and set a 15, 30 or 60-second limit. [AI finish](docs/editor.md#finish-highlights) helps choose a thumbnail, write the title and description and set transitions.
+
+**Start with an automatic cut.** Choose [Import video → Auto highlights](docs/editor.md#automatically-select-moments), select saved OBS replays, or leave **Select highlights when I stop** on during a manual recording. Drag the ends of each cut to trim it, then drag the middle to change playback order. Automatic suggestions use local motion and audio. **AI reel** can refine your selection with a local model. Review the result before export.
 
 **Try it without recording.** Choose **Capture → Try demo**, press **Space** and jump to a marked event. Split with **S**, undo with **Ctrl+Z**, then use **Ctrl+P** to review the finished sequence before **Export MP4**. [The editor guide](docs/editor.md) covers multi-source edits, draft recovery, ranked highlights, Legion metadata and local film generation.
 
@@ -28,6 +30,8 @@ Double-click **Game-Clip-Master.cmd** or run `.\.venv-gcm\Scripts\gcm.exe deskto
 
 | Goal | Where to start |
 | --- | --- |
+| Adjust layout, colors, timeline visibility and preview frame rate | [Customize](docs/editor.md#customize-your-workspace) |
+| Diagnose stutter or missed highlights | [System → Diagnostics](docs/performance.md#inspect-a-recording) or **Ctrl+Shift+D** |
 | Measure exporter performance on your hardware | [System → Test export speed](docs/performance.md) |
 | Keep just the last play using OBS hardware encoding | [Capture → OBS Replay](docs/obs.md) |
 | Save moments with motion or a local scene prompt | [Capture → Instant replay](#instant-replay-in-the-desktop) |
@@ -52,7 +56,7 @@ Double-click **Game-Clip-Master.cmd** or run `.\.venv-gcm\Scripts\gcm.exe deskto
 
 1. Choose **Import video → Edit full recording**. In **Editor**, enter in and out points in seconds, press **Apply**, pick a style and export a new MP4. The original stays in place. Select **Save a copy** for an editable timeline.
 2. Open **Game events** and choose your game and events. **Customize** lets you match a specific executable, change text cues or opt into League's local player scores. See [all ten game profiles and their limits](docs/compatibility.md). These presets need live gameplay validation.
-3. Choose **Capture → Enable auto capture** and switch to a checked game. Automatic highlights use the focused game window. **Ctrl+Alt+F8** marks a moment. Switching away finalizes that session. Press **Stop** to disarm. Review your results in **Clip library**.
+3. Choose **Capture → Enable auto capture** and switch to a checked game. Automatic highlights use the focused game window. **Ctrl+Alt+F8** marks a moment. Switching away finalizes that session. Press **Stop** to disarm. The latest session with clips opens in the editor. Earlier sessions stay in **Clip library**.
 4. For a continuous recording, press **Record** under **Manual recording**. This records the entire selected monitor until stopped or the time limit is reached. Audio starts off. Confirm the optional input under **Settings** before recording.
 
 The native Qt desktop works without a model download. Its default detector reads visible announcements with local Windows OCR. For the classic Tk controls use **System → Advanced tools** or `gcm.exe desktop --classic`.

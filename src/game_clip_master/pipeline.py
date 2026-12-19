@@ -230,6 +230,15 @@ class Session:
                             )
                         elif pending is not None:
                             skipped += 1
+                        self.controls.metrics = dict(
+                            encoder=ring.encoder,
+                            captured_seconds=ring.duration,
+                            repeated_frames=repeated,
+                            skipped_samples=skipped,
+                            stale_samples=stale,
+                            audio_warnings=track.overflows if track else 0,
+                            scores=self.scores,
+                        )
                         self.controls.report(
                             ring.duration, self.scores, len(ring.pending) + len(ring.saved)
                         )

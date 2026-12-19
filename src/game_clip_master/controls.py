@@ -11,6 +11,7 @@ class Controls:
         self.mark = Event()
         self.progress = progress
         self.guard = guard
+        self.metrics = {}
 
     def report(self, seconds, scores, events):
         if self.progress:

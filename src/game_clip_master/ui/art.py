@@ -207,6 +207,8 @@ PALETTES = [
 
 
 class StyleTile(QPushButton):
+    accent = MINT
+
     def __init__(self, name, choose):
         super().__init__()
         self.name = name
@@ -308,13 +310,13 @@ class StyleTile(QPushButton):
         active = self.isChecked()
         if active or self.underMouse() or self.hasFocus():
             p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QPen(QColor(MINT if active else "#dee6fa"), 2))
+            p.setPen(QPen(QColor(self.accent if active else "#dee6fa"), 2))
             p.drawRoundedRect(box, 9, 9)
         if active:
             p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(MINT))
+            p.setBrush(QColor(self.accent))
             p.drawEllipse(QPointF(w - 14, 15), 8, 8)
             icon("check", "#11202a", 13).paint(p, w - 20, 9, 12, 12)
-        p.setPen(QColor(MINT if active else "#cdd2e4"))
+        p.setPen(QColor(self.accent if active else "#cdd2e4"))
         p.drawText(QRectF(0, 58, w, 24), Qt.AlignmentFlag.AlignCenter, self.name)
         p.end()

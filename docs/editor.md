@@ -35,6 +35,14 @@ Manual recording and Auto highlights imports target five eight-second cuts by de
 
 The editor samples up to twelve windows of six seconds at three frames per second. It seeks inside the applied trims and reuses the sampled images for review. It can miss events, especially in long sessions or sequences of more than twelve cuts. **Find highlights** scans the full source recording behind the selected cut when you need more coverage. The activity number describes change in the samples. It does not estimate the chance of a win.
 
+## Customize your workspace
+
+Choose **Customize** beside **Import video**. Pick a theme, accent, text size, spacing, startup page and sidebar. You can hide the capture style tiles, enlarge the preview, give the list more space, hide thumbnails or start muted. **Apply changes** saves these choices locally. **Restore defaults** resets this panel only after you apply. Cancel discards changes.
+
+![Appearance and editor controls](screens/customize.png)
+
+**Preview limit** caps the frames painted during playback. Choose 15 or 24 fps to reduce work on a slower computer, or Source to display every frame delivered by the player. Audio speed, frame stepping, capture and export FPS stay independent. Toggle the [live performance bar](performance.md#inspect-a-recording) to see the effect.
+
 ## Review and trim
 
 | Control | What happens |
@@ -42,7 +50,11 @@ The editor samples up to twelve windows of six seconds at three frames per secon
 | Ctrl+P | Render a temporary preview with your framing, style, captions and audio. **Edit here** takes you back to the corresponding source frame. |
 | Space | Start or pause playback from the current position. Playback continues through later cuts. |
 | Seek bar | Scrub within the selected cut. The gold mark identifies its event where available. |
-| Sequence strip | Jump to a position in the assembled video. Short windows hide the strip to leave room for the player. |
+| Timeline | Click a cut to seek. Gold ticks mark events. The toolbar button shows or hides this panel. **Customize → Timeline → Auto** hides it below 730 px window height. |
+| Drag either end | Adjust In or Out. The readout shows the new source times and length. Release commits one edit. Press Esc during the drag to cancel. |
+| Drag the middle | Drop a cut onto another slot to reorder it. Use Up and Down for keyboard access. |
+| + and − or Ctrl+wheel | Zoom up to 64× to expose handles on narrow cuts. Use the slider to pan. Fit restores the whole sequence. |
+| Ctrl+Shift+D | View a local report of recent tasks and preview performance. |
 | Ctrl+Left or Ctrl+Right | Move the playhead by approximately one output frame. |
 | I and O | Copy the playhead time to In or Out. Choose **Apply** to commit both fields. Times are seconds in the source file. |
 | S | Split at the playhead. Leave at least one output frame on either side. |
@@ -50,6 +62,8 @@ The editor samples up to twelve windows of six seconds at three frames per secon
 | Ctrl+Shift+S | Save the current edit list under a new name. |
 | Mute | Silence playback only. The exported audio stays intact. |
 | Stop during export | Cancel encoding and discard unfinished parts. |
+
+Each drag shifts a boundary by a whole number of output frames by default. Turn off **Trim in frame increments** to drag freely. Use the numeric **In** and **Out** fields when a handle is offscreen, or to extend an outer edge. Adjusting a boundary moves later cuts to keep the sequence continuous. Check music and voiceover timing after changing clip lengths. **Drafts** keeps your edit, and **Save a copy** lets you name a version before trying another arrangement.
 
 **Preview** builds a temporary H.264 copy at a 360-pixel short edge and the chosen frame rate, with the same edit decisions and audio filters as export. It uses local storage, can be stopped, and closes without adding a file to your library. Scrub or press Space in the preview to check timing. The final resolution and codec still come from your export settings.
 

@@ -41,8 +41,27 @@ LIMITS = (5, 15, 30, 60, 90, 120)
 DETECTORS = {"On-screen text": "ocr", "OpenCLIP": "openclip", "MobileCLIP2": "mobileclip2"}
 
 
+WORKSPACE = {
+    "theme": ("Midnight", "Graphite", "High contrast"),
+    "accent": ("Mint", "Sky", "Orchid", "Amber", "Coral", "Lime"),
+    "text_size": (13, 12, 14, 15),
+    "density": ("Comfortable", "Compact"),
+    "sidebar": ("Labels", "Icons"),
+    "startup": ("Capture", "Clip library", "Editor", "Game events", "System"),
+    "timeline_view": ("Auto", "Always", "Hidden"),
+    "workspace_layout": ("Balanced", "Larger preview", "Wider list"),
+    "preview_fps": (30, 15, 24, 60, 0),
+    "snap_frames": (True, False),
+    "show_thumbs": (True, False),
+    "mute_start": (False, True),
+    "show_styles": (True, False),
+    "show_stats": (False, True),
+}
+
+
 def initial(home):
     return dict(
+        **{k: v[0] for k, v in WORKSPACE.items()},
         games=defaults(),
         quality="1080p · 30 fps",
         manual_quality="1080p · 30 fps",
@@ -68,6 +87,9 @@ def initial(home):
 
 def validate(values):
     validate_games(values["games"])
+    for key, choices in WORKSPACE.items():
+        if type(values[key]) is not type(choices[0]) or values[key] not in choices:
+            raise ValueError(f"Invalid {key}")
     if not isinstance(values["obs_folder"], str) or (
         values["obs_folder"] and not local_path(values["obs_folder"]).is_absolute()
     ):

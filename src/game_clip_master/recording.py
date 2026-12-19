@@ -128,6 +128,15 @@ def record(store, source, controls, width, fps, max_seconds, device=None, *, pre
                         writer.writeframesraw(track.samples(audio_pos, end))
                         audio_pos = end
                     if count == 1 or count % max(1, fps // 4) == 0:
+                        controls.metrics = dict(
+                            encoder=codec,
+                            captured_seconds=count / fps,
+                            repeated_frames=repeated,
+                            audio_warnings=track.overflows if track else 0,
+                            samples=detector.samples if detector else 0,
+                            manual_marks=len(detector.marks) if detector else 0,
+                            shortcut_failed=shortcut_failed,
+                        )
                         controls.report(
                             count / fps,
                             detector.samples if detector else 0,

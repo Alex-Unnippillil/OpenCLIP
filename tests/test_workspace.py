@@ -1,0 +1,275 @@
+"""Desktop integration with synthetic clips, real pointer events and FFmpeg."""
+
+import hashlib
+import json
+import os
+import time
+from types import SimpleNamespace
+
+import pytest
+
+from game_clip_master.editor import save
+from game_clip_master.editor.render import render
+from game_clip_master.media import probe
+from game_clip_master.workbench import WORKSPACE, Preferences
+
+
+@pytest.fixture
+def desktop(tmp_path, monkeypatch):
+    monkeypatch.setenv("QT_QPA_PLATFORM", os.getenv("QT_QPA_PLATFORM", "offscreen"))
+    pytest.importorskip("PySide6.QtMultimedia")
+    from PySide6.QtWidgets import QApplication
+
+    from game_clip_master.ui.main import Window
+
+    app = QApplication.instance() or QApplication([])
+    w = Window(tmp_path / "library")
+    try:
+        w.show()
+        app.processEvents()
+        yield w
+    finally:
+        w.close()
+        app.processEvents()
+
+
+def settle(w):
+    from PySide6.QtWidgets import QApplication
+
+    end = time.monotonic() + 30
+    while True:
+        QApplication.processEvents()
+        if (
+            not w.task
+            and not w.library.pending
+            and not w.library.reload_thumbs.isActive()
+            and not w.library.transport.debounce.isActive()
+        ):
+            return
+        assert time.monotonic() < end
+        time.sleep(0.01)
+
+
+def test_timeline_pointer_edit_reopen_and_export(desktop, tmp_path, sample):
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    w = desktop
+    lib = w.library
+    ruler = lib.sequence
+    video = sample()
+    original = hashlib.sha256(video.read_bytes()).hexdigest()
+    clips = [
+        dict(source=str(video), start=i, end=i + 1, label=f"Play {i}", moment=i + 0.5)
+        for i in range(3)
+    ]
+    source = tmp_path / "base.json"
+    save(source, dict(project="demo", clips=clips, output_fps=30, aspect_ratio="16:9"))
+    assert lib.load(source)
+    settle(w)
+
+    def drag(x, dx, escape=False):
+        QTest.mousePress(ruler, Qt.MouseButton.LeftButton, pos=QPoint(x, 38))
+        QTest.mouseMove(ruler, QPoint(x + dx, 38))
+        if escape:
+            QTest.keyClick(ruler, Qt.Key.Key_Escape)
+        QTest.mouseRelease(ruler, Qt.MouseButton.LeftButton, pos=QPoint(x + dx, 38))
+
+    drag(6, round(0.2 * ruler.scale), True)
+    assert not lib.timeline.past
+    drag(6, round(0.2 * ruler.scale))
+    assert lib.current()["start"] == pytest.approx(0.2)
+    drag(ruler.x(ruler.times[1]) - 7, -round(0.2 * ruler.scale))
+    assert lib.current()["end"] == pytest.approx(0.8)
+    drag(ruler.x(0.2), round(2 * ruler.scale))
+    assert lib.list.currentRow() == 2
+    assert [c["label"] for c in lib.timeline.clips] == ["Play 1", "Play 2", "Play 0"]
+    lib.undo()
+    assert lib.timeline.clips[0]["label"] == "Play 0"
+    lib.undo(True)
+    assert len(lib.timeline.past) == 3
+    for _ in range(8):
+        ruler.plus.click()
+    assert ruler.zoom == 64
+    ruler.pan.setValue(ruler.pan.maximum())
+    assert ruler.index(ruler.width() - 3) == 2
+    ruler.fit.click()
+    assert ruler.zoom == 1 and not ruler.pan.isVisible()
+    lib.ratio.setCurrentText("9:16")
+    target = tmp_path / "ordered.json"
+    lib.write(target)
+    assert lib.load(target)
+    settle(w)
+    assert lib.sequence.times[-1] == pytest.approx(2.6)
+    assert lib.timeline.clips[2]["start"] == pytest.approx(0.2)
+    output = tmp_path / "ready.mp4"
+    render(target, output, 180)
+    media = probe(output)
+    assert (media.width, media.height, media.audio) == (180, 320, True)
+    assert media.duration == pytest.approx(2.6, abs=0.1)
+    assert hashlib.sha256(video.read_bytes()).hexdigest() == original
+
+
+def test_customize_reset_and_small_editor(desktop, tmp_path, sample):
+    from PySide6.QtTest import QTest
+
+    from game_clip_master.ui.appearance import Customize
+
+    w = desktop
+    lib = w.library
+    w.resize(984, 630)
+    w.import_video(sample())
+    settle(w)
+    assert not lib.sequence.isVisible()
+    lib.timeline_button.click()
+    QTest.qWait(60)
+    assert lib.sequence.isVisible()
+    d = Customize(w)
+    for k, v in dict(
+        text_size=15,
+        sidebar="Icons",
+        accent="Amber",
+        theme="High contrast",
+        density="Compact",
+        startup="Editor",
+        preview_fps=15,
+        workspace_layout="Larger preview",
+    ).items():
+        d.fields[k].setCurrentIndex(d.fields[k].findData(v))
+    for k in ["show_thumbs", "show_styles", "show_stats", "mute_start", "snap_frames"]:
+        d.fields[k].click()
+    d.save()
+    QTest.qWait(100)
+    assert not w.style_panel.isVisible() and w.stats.isVisible()
+    assert w.nav["Editor"].text() == "" and w.nav["Editor"].accessibleName() == "Editor"
+    assert w.views["Editor"].horizontalScrollBar().maximum() == 0
+    assert lib.list.item(0).icon().isNull()
+    assert lib.transport.scrub.accent == "#ffd078"
+    restored = Preferences(tmp_path / "library")
+    assert restored.data == w.values
+    with pytest.raises(ValueError):
+        restored.save({"accent": "untrusted"})
+    d = Customize(w)
+    d.reset()
+    d.reject()
+    assert w.values["accent"] == "Amber"
+    w.update_pref("moment_count", 12)
+    d = Customize(w)
+    d.reset()
+    d.save()
+    assert all(w.values[k] == options[0] for k, options in WORKSPACE.items())
+    assert w.values["moment_count"] == 12
+
+
+def test_debug_history_is_private_bounded_and_exclusive(desktop, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QFileDialog
+
+    w = desktop
+    data = w.diagnostics
+    private = "very-private"
+    for i in range(42):
+        data.record(
+            "Manual",
+            dict(
+                captured_seconds=i,
+                edl=private,
+                encoder="h264_amf",
+                suggestions=[{"label": private}],
+            ),
+        )
+    data.record(private, dict(encoder=private, events=private), RuntimeError(private))
+    data.record("Import", error=InterruptedError(private))
+    w.debug()
+    panel = w.debug_panel
+    contents = panel.content.toPlainText()
+    assert private not in contents
+    history = json.loads(contents)["recent"]
+    assert len(history) == 40 and history[0]["status"] == "cancelled"
+    assert history[1]["category"] == "RuntimeError" and history[1]["task"] == "Task"
+    assert history[2]["encoder"] == "h264_amf" and history[2]["selected"] == 1
+    dest = tmp_path / "report.json"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(dest), ""))
+    panel.save()
+    panel.clear()
+    panel.save()
+    assert not data.history and dest.read_text() == contents
+    assert "kept" in panel.note.text()
+    panel.close()
+
+
+def test_preview_cache_and_frame_limit(desktop, sample, monkeypatch):
+    from PySide6.QtGui import QImage
+
+    from game_clip_master.ui import playback
+
+    w = desktop
+    lib = w.library
+    w.import_video(sample())
+    settle(w)
+    hits = lib.cache_hits
+    lib.request_frame()
+    assert lib.cache_hits == hits + 1
+    lib.style.setCurrentText("Retro")
+    settle(w)
+    assert len(lib.stills) >= 2
+    tr = lib.transport
+    times = iter([0, 0.001, 0.033])
+    monkeypatch.setattr(playback, "perf_counter", lambda: next(times))
+    mock = SimpleNamespace(
+        isValid=lambda: True, toImage=lambda: QImage(96, 64, QImage.Format.Format_RGB888)
+    )
+    tr.playing = True
+    for _ in range(3):
+        tr.frame(mock)
+    tr.playing = False
+    assert (tr.frames_shown, tr.frames_skipped) == (2, 1)
+
+
+def test_auto_highlights_from_two_obs_replays(desktop, tmp_path, sample):
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QListWidgetItem
+
+    from game_clip_master.recording import add_media
+    from game_clip_master.storage import Store
+
+    w = desktop
+    assert w.update_pref("sensitivity", "Sensitive")
+    videos = [sample("first.mp4"), sample("second.mp4")]
+    for v in videos:
+        with Store(tmp_path / "shelf") as store:
+            result = add_media(store, v, "OBS replay")
+        entry = QListWidgetItem(v.name)
+        entry.setData(Qt.ItemDataRole.UserRole, result["edl"])
+        w.obs.recent.insertItem(0, entry)
+        entry.setSelected(True)
+    w.obs.pick.click()
+    settle(w)
+    assert [c["source"] for c in w.library.timeline.clips] == [str(v) for v in videos]
+    assert w.diagnostics.history[-1]["task"] == "Search"
+    assert w.diagnostics.history[-1]["status"] == "ok"
+    if w.diagnostics.history[-1]["selected"]:
+        w.library.undo()
+    assert all("moment" not in c for c in w.library.timeline.clips)
+
+
+def test_debug_failure_and_cache_reset_preserve_edit(desktop, sample):
+    w = desktop
+    w.import_video(sample())
+    settle(w)
+    lib = w.library
+    lib.fields[0].setValue(0.23)
+    lib.transport.display(750)
+    w.debug()
+    w.debug_panel.purge()
+    assert lib.fields[0].value() == 0.23 and lib.transport.scrub.value() == 750
+
+    def failure():
+        raise ValueError("private recording path")
+
+    w.run("Search", failure, lambda _: None)
+    settle(w)
+    w.debug_panel.refresh()
+    report = w.debug_panel.content.toPlainText()
+    assert json.loads(report)["recent"][0]["category"] == "ValueError"
+    assert "private recording path" not in report
+    w.debug_panel.close()
