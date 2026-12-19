@@ -2,9 +2,9 @@
 
 Independent, local-first Windows gaming and AI video workstation. Not affiliated with Lenovo or OpenCLIP maintainers. No proprietary Lenovo files, models or assets are redistributed.
 
-![Game Clip Master 0.8 editing the built-in Skyline flight sequence](docs/screens/editor.png)
+![Game Clip Master 0.9 editing the built-in Skyline flight sequence](docs/screens/editor.png)
 
-**Keep the last play.** Open [Capture → OBS Replay](docs/obs.md) and use your OBS save hotkey. Pick the replays you want and choose **Edit selected**. [AI finish](docs/editor.md#finish-highlights) helps choose a thumbnail, write the title and description and set transitions.
+**Keep the last play.** Open [Capture → OBS Replay](docs/obs.md) and use your OBS save hotkey. Pick the replays you want and choose **Edit selected**. Use [AI reel](docs/editor.md#build-a-highlight-reel) to pick moments across those clips and set a 15, 30 or 60-second limit. [AI finish](docs/editor.md#finish-highlights) helps choose a thumbnail, write the title and description and set transitions.
 
 **Try it without recording.** Choose **Capture → Try demo**, press **Space** and jump to a marked event. Split with **S**, undo with **Ctrl+Z**, then use **Ctrl+P** to review the finished sequence before **Export MP4**. [The editor guide](docs/editor.md) covers multi-source edits, draft recovery, ranked highlights, Legion metadata and local film generation.
 
@@ -31,6 +31,7 @@ Double-click **Game-Clip-Master.cmd** or run `.\.venv-gcm\Scripts\gcm.exe deskto
 | Measure exporter performance on your hardware | [System → Test export speed](docs/performance.md) |
 | Keep just the last play using OBS hardware encoding | [Capture → OBS Replay](docs/obs.md) |
 | Save moments with motion or a local scene prompt | [Capture → Instant replay](#instant-replay-in-the-desktop) |
+| Cut several replays into one short video | [Editor → AI reel](docs/editor.md#build-a-highlight-reel) |
 | Choose a thumbnail and edit transitions | [Editor → AI finish](docs/editor.md#finish-highlights) |
 | Draft a title and description | [Editor → Titles](docs/editor.md#titles-and-descriptions) |
 | Make a montage without downloads | **Import video → Find highlights → Motion + audio** |

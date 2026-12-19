@@ -312,6 +312,8 @@ class Library:
         bar = row(self.tool_groups, 7)
         self.find_button = button(bar, "Find highlights", self.search_source, "compact", "bolt")
         self.find_button.setToolTip("Rank the entire recording behind this cut as a new edit")
+        self.reel_button = button(bar, "AI reel", self.make_reel, "compact")
+        self.reel_button.setToolTip("Choose the best moments across your trimmed cuts")
         self.captions_button = button(bar, "Captions", self.captions, "compact")
         self.captions_button.setToolTip("Edit timed text or save SRT and ASS subtitles")
         self.director_button = button(bar, "AI director", self.director, "compact", "brand")
@@ -453,6 +455,7 @@ class Library:
         for widget in (
             self.save_button,
             self.find_button,
+            self.reel_button,
             self.captions_button,
             self.director_button,
             self.title_button,
@@ -516,6 +519,19 @@ class Library:
                     "Scrub to check the crop or press Ctrl+P for a rendered preview."
                     if dialog.points
                     else "Tracking removed from this cut."
+                )
+            dialog.deleteLater()
+
+    def make_reel(self):
+        from .reel import ReelDialog
+
+        if self.current() and not self.app.busy:
+            self.transport.pause()
+            dialog = ReelDialog(self)
+            if dialog.exec():
+                self.rebuild(0)
+                self.app.status.setText(
+                    "Reel applied. Preview with Ctrl+P, undo with Ctrl+Z or open AI finish."
                 )
             dialog.deleteLater()
 

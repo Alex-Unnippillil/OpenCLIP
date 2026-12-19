@@ -21,8 +21,14 @@ class VideoFile:
         self.audio = audio and self.media.audio
         self.waveform = waveform
 
-    def frames(self):
+    def frames(self, *, start=0.0, end=None):
+        """Seek on input when a range is supplied. Yield source-relative timestamps."""
         m = self.media
+        end = min(m.duration, end) if end is not None else m.duration
+        if not 0 <= start < end:
+            raise ValueError("Choose a time range inside the recording.")
+        length = end - start
+        window = ["-ss", str(start), "-t", str(length)] if start or end < m.duration else []
         filters = f"fps={self.fps}:start_time=0:round=up"
         if self.width != m.width:
             filters += f",scale={self.width}:{self.height}:flags=fast_bilinear"
@@ -31,6 +37,7 @@ class VideoFile:
                 decoded(
                     [
                         *LOCAL,
+                        *window,
                         "-noautorotate",
                         "-i",
                         str(m.path),
@@ -50,6 +57,7 @@ class VideoFile:
                     decoded(
                         [
                             *LOCAL,
+                            *window,
                             "-i",
                             str(m.path),
                             "-map",
@@ -57,7 +65,7 @@ class VideoFile:
                             "-af",
                             "aresample=async=1:first_pts=0",
                             "-t",
-                            str(m.duration),
+                            str(length),
                             "-ac",
                             "1",
                             "-ar",
@@ -83,9 +91,9 @@ class VideoFile:
                         if self.waveform:
                             history = np.concatenate([history, pcm])[-32000:]
                             wave = history
-                if i / self.fps < m.duration:
+                if i / self.fps < length:
                     yield Frame(
-                        i / self.fps,
+                        start + i / self.fps,
                         np.frombuffer(raw, np.uint8).reshape(self.height, self.width, 3),
                         energy,
                         wave,

@@ -11,6 +11,18 @@
 
 **Import video** opens a recording as a new edit. **Add video** appends a recording to the existing sequence. From **Clip library**, use **More → Append to sequence** to combine cuts from different sessions. Library **Open** plays the full source. **Edit** opens the selected interval.
 
+## Build a highlight reel
+
+1. Use **Capture → OBS Replay → Edit selected** or open **Try demo**. Trim any footage you want to exclude and click **Apply** before opening **Editor → AI reel**.
+2. Set a total limit of 15, 30 or 60 seconds and up to 3, 5 or 10 seconds per moment. **Auto pick** uses existing markers, movement and audio changes. No model is required.
+3. To rank by a goal, select an installed Ollama model or choose a trusted GGUF with llama.cpp. On the demo, try **Night flight** with three seconds per moment. **Rank** uses event labels, activity measurements and your goal. Check **Use captions** to include up to 100 characters of visible speech per candidate, or **Vision · use frames** for a compatible local Ollama vision model. The app sends no filenames or raw audio. **GPU layers** needs a GPU-enabled llama.cpp build. See [local model setup](#titles-and-descriptions).
+4. Inspect the thumbnails and check the moments to keep. The AI names one top pick and rates the others from 0 to 9. Auto pick skips zeros and overlapping footage. The final order follows the edit unless you select **Strongest first**. Changing the length limits or running Rank resets your selection. If inference fails you can still select moments by hand.
+5. **Apply reel** replaces the sequence in one undoable step. **Ctrl+P** previews it. Review the mix, especially any separately timed narration. **Ctrl+Z** restores the previous timeline. Open [AI finish](#finish-highlights) to prepare a cover, transitions and share text.
+
+![The local model picks Night flight from three original demo shots](screens/reel.png)
+
+The editor samples up to twelve windows of six seconds at three frames per second. It seeks inside the applied trims and reuses the sampled images for review. It can miss events, especially in long sessions or sequences of more than twelve cuts. **Find highlights** scans the full source recording behind the selected cut when you need more coverage. The activity number describes change in the samples. It does not estimate the chance of a win.
+
 ## Review and trim
 
 | Control | What happens |

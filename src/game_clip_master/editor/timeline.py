@@ -47,6 +47,12 @@ class Timeline:
                 self.plan[key] = value
         return index
 
+    def replace_sequence(self, index, clips):
+        result = validate(self.plan | dict(clips=clips))
+        if result != self.plan:
+            self.record(index)
+            self.plan = result
+
     def finish_edit(self, index, transitions, title, description):
         clips = []
         for i, (clip, kind) in enumerate(zip(self.clips, transitions, strict=True)):
