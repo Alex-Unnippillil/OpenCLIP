@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..editor.encoding import CODECS, DEVICES
-from ..editor.render import render
+from ..editor.render import remux, render
 from ..editor.timeline import Timeline, preview
 from ..media import VIDEO, local_path, probe
 from ..storage import Store
@@ -219,6 +219,10 @@ class Library:
             "QMenu{background:#1c2435;padding:5px;}QMenu::item{padding:7px;}QMenu::item:selected{background:#27504c;}"
         )
         menu.addAction("Export clip to share…", lambda: self.share(item))
+        if item["source"] == "OBS Studio" or Path(item["path"]).parent == Path(item["edl"]).parent:
+            menu.addAction(
+                "Copy original to MP4 · all audio tracks…", lambda: self.copy_original(item)
+            )
         menu.addAction("Append to sequence", lambda: self.append_item(item))
         menu.addAction("Edit entire session", lambda: self.load(item["edl"]))
         menu.addAction("Open source folder", lambda: self.open_folder(Path(item["path"]).parent))
@@ -237,6 +241,34 @@ class Library:
     def share(self, item):
         if self.load(item["edl"], item):
             self.export()
+
+    def copy_original(self, item):
+        if self.app.busy:
+            return
+        source = Path(item["path"])
+        path, _ = QFileDialog.getSaveFileName(
+            self.app,
+            "Copy whole original with all audio tracks",
+            str(Path(self.folder) / (source.stem + "-original.mp4")),
+            "MP4 (*.mp4)",
+        )
+        if not path:
+            return
+        home = self.folder
+
+        def work():
+            remux(source, path, self.app.controls)
+            with Store(home) as store:
+                store.exported(item["session"], path)
+            return f"Original copied without re-encoding   ·   {path}"
+
+        self.app.run("Export", work, lambda message: self.exported(path, message))
+
+    def exported(self, path, message):
+        self.app.status.setText(message)
+        self.last_export = path
+        self.app.play_export.show()
+        self.app.locate_export.show()
 
     def copy_path(self, path):
         QApplication.clipboard().setText(path)
@@ -930,13 +962,7 @@ class Library:
                     store.exported(project, path)
                 return f"Exported with {encoders[0]}   ·   {path}"
 
-            def done(message):
-                self.app.status.setText(message)
-                self.last_export = path
-                self.app.play_export.show()
-                self.app.locate_export.show()
-
-            self.app.run("Export", work, done)
+            self.app.run("Export", work, lambda message: self.exported(path, message))
         except (ValueError, OSError) as exc:
             self.app.status.setText(str(exc))
 

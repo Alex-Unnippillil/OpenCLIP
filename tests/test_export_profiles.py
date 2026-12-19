@@ -48,21 +48,25 @@ def test_same_codec_software_export(sample, tmp_path, codec):
 
 def test_gpu_policy_checks_exact_dimensions_and_never_changes_codec(monkeypatch):
     calls = []
+    select_encoder.cache_clear()
 
     def encode(args, timeout):
         calls.append(args[args.index("-c:v") + 1])
         assert "color=size=2160x3840:rate=60" in args
-        if calls[-1].endswith("_nvenc"):
+        if calls[-1].endswith(("_nvenc", "_qsv", "_amf")):
             raise RuntimeError("Driver missing")
 
     monkeypatch.setattr("game_clip_master.editor.encoding.run", encode)
     assert select_encoder("hevc", "auto", (2160, 3840), 60).name == "libx265"
-    assert calls == ["hevc_nvenc", "libx265"]
+    assert calls == ["hevc_nvenc", "hevc_qsv", "hevc_amf", "libx265"]
     with pytest.raises(RuntimeError, match="Driver missing"):
         select_encoder("av1", "nvenc", (2160, 3840), 60)
     assert calls[-1] == "av1_nvenc"
     monkeypatch.setattr("game_clip_master.editor.encoding.run", lambda *args: None)
     assert select_encoder("av1", "auto", (2160, 3840), 60).name == "av1_nvenc"
+    for target in ("qsv", "amf"):
+        assert select_encoder("h264", target, (1920, 1080), 60).name == "h264_" + target
+    select_encoder.cache_clear()
 
 
 def test_only_known_export_options():
@@ -167,3 +171,116 @@ def test_render_exact_frame_count_and_rate_across_fractional_cuts(tmp_path, samp
     assert float(streams["audio"]["duration"]) == pytest.approx(2.1, abs=0.035)
     subs = run(["ffmpeg", "-v", "error", "-i", str(output), "-map", "0:s:0", "-f", "srt", "-"])
     assert "00:00:01,779 --> 00:00:01,986" in subs and "Goal 5" in subs
+
+
+def test_replay_remux_preserves_video_and_both_audio_tracks(tmp_path, sample):
+    from game_clip_master.controls import Controls
+    from game_clip_master.editor.render import remux
+
+    source = sample()
+    recording = tmp_path / "2 tracks.mkv"
+    run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-i",
+            str(source),
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=880:duration=3",
+            "-map",
+            "0:v",
+            "-map",
+            "0:a",
+            "-map",
+            "1:a",
+            "-c",
+            "copy",
+            "-c:a:1",
+            "aac",
+            str(recording),
+        ]
+    )
+    before = sha256(recording.read_bytes()).digest()
+    output = tmp_path / "instant.mp4"
+    remux(recording, output)
+    assert probe(output).audio_count == 2
+
+    def checksum(path):
+        return run(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-i",
+                str(path),
+                "-map",
+                "0:v",
+                "-map",
+                "0:a",
+                "-c",
+                "copy",
+                "-f",
+                "streamhash",
+                "-",
+            ]
+        )
+
+    assert checksum(output) == checksum(recording)
+    with pytest.raises(ValueError, match="new"):
+        remux(recording, output)
+    cancelled = tmp_path / "cancelled.mp4"
+    controls = Controls()
+    controls.stop.set()
+    with pytest.raises(InterruptedError):
+        remux(recording, cancelled, controls)
+    assert not cancelled.exists() and sha256(recording.read_bytes()).digest() == before
+
+
+def test_one_pass_export_and_gpu_decode_retry(tmp_path, monkeypatch):
+    import importlib
+
+    from game_clip_master.editor.encoding import Encoder
+
+    module = importlib.import_module("game_clip_master.editor.render")
+    source = tmp_path / "wide.mp4"
+    run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=s=160x90:r=24:d=2",
+            "-c:v",
+            "libx264",
+            str(source),
+        ]
+    )
+    path = tmp_path / "source.json"
+    save(
+        path,
+        project(source)
+        | {"aspect_ratio": "16:9", "clips": [dict(source=str(source), start=0.2, end=1.2)]},
+    )
+    original = module.encode
+    calls = []
+
+    def check(args, *rest):
+        calls.append(args)
+        assert args[-1].endswith(".mp4")
+        if "-hwaccel" in args:
+            assert "scale_cuda=" in args[args.index("-vf") + 1]
+            raise RuntimeError("Missing CUDA decoder")
+        original([a if a != "h264_nvenc" else "libx264" for a in args], *rest)
+
+    monkeypatch.setattr(module, "encode", check)
+    monkeypatch.setattr(module, "select_encoder", lambda *args: Encoder("h264_nvenc", ()))
+    render(path, tmp_path / "direct.mp4", 90)
+    assert len(calls) == 2 and "-hwaccel" not in calls[1]
+    calls.clear()
+    render(path, tmp_path / "effect.mp4", 90, "Funny")
+    assert len(calls) == 1

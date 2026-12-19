@@ -80,10 +80,12 @@ Select the **H.264 · Auto** button next to **Export MP4** to change the codec, 
 | Encode high-resolution footage for a compatible player | Choose **H.265** (HEVC) or **AV1**. AV1 on the CPU can be slow. |
 | Keep the minimap and score in a vertical clip | Choose **9:16 → Full frame with blurred background**. Pause to see the result. |
 | Fill the entire vertical frame | Choose **9:16 → Center crop**. Check both edges of the preview. |
-| Allow hardware acceleration | **Auto** tests NVENC with two frames at the requested resolution and frame rate. If the test fails, it tries the same codec in software. |
-| Require a specific device | **NVENC** fails if NVIDIA encoding is unavailable. **CPU** uses software only. |
+| Allow hardware acceleration | **Auto** tests NVENC, Intel Quick Sync, AMD AMF and finally software with two frames at the requested resolution and frame rate. Successful selections are cached for the current launch. |
+| Require a specific device | **NVENC**, **Intel QSV** and **AMD AMF** require the chosen hardware. **CPU** uses software only. |
 
-The selected encoder is used across all cuts. The completion message names it. If encoding fails partway through, the editor discards the partial export. It does not restart the job or silently change codecs. Hardware encoding only accelerates video compression. Filters and decoding still use the CPU.
+The selected encoder is used across all cuts. The completion message names it. A single cut with default audio goes straight to MP4 without an intermediate video or PCM track. For plain 16:9 H.264, HEVC or AV1 input going to 16:9 NVENC, the editor first attempts NVIDIA video decoding and CUDA scaling. If that pipeline fails it retries with CPU decoding and the selected hardware encoder. The rest of the filters use the CPU. Check the output after changing drivers. Restart the app to refresh cached encoder choices.
+
+**Copy a replay without encoding.** In **Clip library**, open the menu for a saved OBS replay or local recording and choose **Copy original to MP4**. This copies the entire original video and **all audio tracks**, including any separate commentary or private chat. It skips edits. Use **Export MP4** instead when trimming, mixing, applying effects or sharing only one track. Incompatible tracks produce a message and leave the original intact.
 
 ## Find highlights
 

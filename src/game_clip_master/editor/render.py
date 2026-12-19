@@ -149,6 +149,41 @@ def render(
     output.parent.mkdir(exist_ok=True, parents=True)
     with TemporaryDirectory(dir=output.parent) as work:
         folder = Path(work)
+        completed = folder / "finished.mp4"
+        subtitles = []
+        if edl.get("include_captions", True) and any(sequence(edl["clips"])):
+            track = folder / "captions.srt"
+            write_subtitles(edl["clips"], track)
+            inputs.extend(["-f", "srt", "-i", str(track)])
+            subtitles = [
+                "-map",
+                f"{sub_index}:s:0",
+                "-c:s",
+                "mov_text",
+                "-metadata:s:s:0",
+                "handler_name=Captions",
+                "-disposition:s:0",
+                "default",
+            ]
+        mp4_options = [
+            "-video_track_timescale",
+            str(fps),
+            *(["-tag:v", "hvc1"] if codec == "hevc" else []),
+            "-c:a",
+            "aac",
+            "-movflags",
+            "+faststart",
+            *[
+                arg
+                for field in ("title", "description")
+                if edl.get(field)
+                for arg in ("-metadata", f"{field}={edl[field]}")
+            ],
+        ]
+        # One source cut with the default audio needs no intermediate MKV,
+        # PCM pass or second FFmpeg process. Keep the staged montage path for
+        # distinct input formats, multiple cuts and custom audio graphs.
+        direct = len(counts) == 1 and not mix
         names = []
         for i, clip in enumerate(edl["clips"]):
             fit = framing(edl["aspect_ratio"], short_side, portrait, clip)
@@ -170,6 +205,9 @@ def render(
             audio_maps = source_tracks(mix, source) if audio else []
             if "1:a:0" in audio_maps:
                 args += ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]
+            if direct:
+                args.extend(inputs)
+            video_start = len(args)
             args += [
                 "-map",
                 "0:v:0",
@@ -177,6 +215,7 @@ def render(
                 f"{fit},setsar=1,fps={fps}:start_time=0,tpad=stop_mode=clone:stop=2{filters}",
                 *encoder.args(),
             ]
+            video_end = len(args)
             if audio:
                 args += [
                     *audio_maps,
@@ -186,73 +225,81 @@ def render(
                     "2",
                     "-ar",
                     "48000",
-                    "-c:a",
-                    "pcm_s16le",
+                    *([] if direct else ["-c:a", "pcm_s16le"]),
                 ]
-            encode(
-                [*args, "-t", str(length), str(part)],
-                controls,
-                elapsed,
-                expected,
-                folder / f"part-{i}.log",
-            )
+            if direct:
+                args += [*subtitles, "-t", str(length), *mp4_options, str(completed)]
+            else:
+                args += ["-t", str(length), str(part)]
+            log = folder / f"part-{i}.log"
+            # Keep decoded surfaces in GPU memory when no CPU image effect
+            # or crop is needed. Decode support varies independently of NVENC.
+            if (
+                direct
+                and encoder.name.endswith("_nvenc")
+                and not filters
+                and edl["aspect_ratio"] == "16:9"
+                and source.width * 9 == source.height * 16
+                and source.codec in ("h264", "hevc", "av1")
+            ):
+                width, height = size
+                cuda = [
+                    *FFMPEG,
+                    "-hwaccel",
+                    "cuda",
+                    "-hwaccel_output_format",
+                    "cuda",
+                    *args[len(FFMPEG) : video_start],
+                    "-map",
+                    "0:v:0",
+                    "-vf",
+                    f"scale_cuda={width}:{height}:format=nv12,setsar=1,fps={fps}:start_time=0,tpad=stop_mode=clone:stop=2",
+                    "-c:v",
+                    encoder.name,
+                    "-bf",
+                    "0",
+                    *encoder.flags,
+                    *args[video_end:],
+                ]
+                try:
+                    encode(cuda, controls, elapsed, expected, log)
+                except RuntimeError:
+                    if controls and controls.stop.is_set():
+                        raise InterruptedError("Export cancelled") from None
+                    completed.unlink(missing_ok=True)
+                    encode(args, controls, elapsed, expected, folder / "retry.log")
+            else:
+                encode(args, controls, elapsed, expected, log)
             elapsed += length
             if controls:
                 controls.report(elapsed, expected, i + 1)
             # Pin the next cut to the edit clock instead of accumulating container rounding.
             names.append(f"file '{part.name}'\nduration {length:.9f}\n")
-        manifest = folder / "parts.txt"
-        manifest.write_text("".join(names), encoding="ascii")
-        completed = folder / "finished.mp4"
-        subtitles = []
-        if edl.get("include_captions", True) and any(sequence(edl["clips"])):
-            track = folder / "captions.srt"
-            write_subtitles(edl["clips"], track)
-            inputs.extend(["-f", "srt", "-i", str(track)])
-            subtitles = [
-                "-map",
-                f"{sub_index}:s:0",
-                "-c:s",
-                "mov_text",
-                "-metadata:s:s:0",
-                "handler_name=Captions",
-                "-disposition:s:0",
-                "default",
-            ]
-        encode(
-            [
-                *FFMPEG,
-                "-f",
-                "concat",
-                "-safe",
-                "1",
-                "-i",
-                str(manifest),
-                *inputs,
-                *maps,
-                *subtitles,
-                "-c:v",
-                "copy",
-                "-video_track_timescale",
-                str(fps),
-                *(["-tag:v", "hvc1"] if codec == "hevc" else []),
-                "-c:a",
-                "aac",
-                "-movflags",
-                "+faststart",
-                *[
-                    arg
-                    for field in ("title", "description")
-                    if edl.get(field)
-                    for arg in ("-metadata", f"{field}={edl[field]}")
+        if not direct:
+            manifest = folder / "parts.txt"
+            manifest.write_text("".join(names), encoding="ascii")
+            encode(
+                [
+                    *FFMPEG,
+                    "-f",
+                    "concat",
+                    "-safe",
+                    "1",
+                    "-i",
+                    str(manifest),
+                    *inputs,
+                    *maps,
+                    *subtitles,
+                    "-c:v",
+                    "copy",
+                    *mp4_options,
+                    str(completed),
                 ],
-                str(completed),
-            ],
-            controls,
-            expected,
-            expected,
-            folder / "finish.log",
-        )
+                controls,
+                expected,
+                expected,
+                folder / "finish.log",
+            )
         result = probe(completed)
         if controls and controls.stop.is_set():
             raise InterruptedError("Export cancelled")
@@ -262,18 +309,78 @@ def render(
             )
         if result.frames != sum(counts) or abs(result.duration - expected) > 0.5 / fps + 0.001:
             raise RuntimeError("Rendered frame count or duration differs from the edit list")
-        # Publish only a complete export, without a race that could overwrite a file.
-        try:
-            os.link(completed, output)
-        except FileExistsError:
-            raise
-        except OSError:
-            # exFAT has no hard links. Exclusive creation still protects existing files.
-            with completed.open("rb") as src, output.open("xb") as dst:
-                try:
-                    shutil.copyfileobj(src, dst)
-                except BaseException:
-                    dst.close()
-                    output.unlink(missing_ok=True)
-                    raise
+        publish(completed, output)
     return edl["project"]
+
+
+def publish(completed, output):
+    # Publish only a complete export, without a race that could overwrite a file.
+    try:
+        os.link(completed, output)
+    except FileExistsError:
+        raise
+    except OSError:
+        # exFAT has no hard links. Exclusive creation still protects existing files.
+        with completed.open("rb") as src, output.open("xb") as dst:
+            try:
+                shutil.copyfileobj(src, dst)
+            except BaseException:
+                dst.close()
+                output.unlink(missing_ok=True)
+                raise
+
+
+def remux(source, output, controls=None):
+    """Package a whole saved replay, retaining every audio track, without decoding."""
+    output = local_path(local_path(output).resolve())
+    if output.suffix.lower() != ".mp4" or output.exists():
+        raise ValueError("Supply a new .mp4 output path")
+    media = probe(source)
+    if media.codec not in ("h264", "hevc", "av1"):
+        raise ValueError("Use the editor to convert this video codec.")
+    output.parent.mkdir(exist_ok=True, parents=True)
+    with TemporaryDirectory(dir=output.parent) as work:
+        temp = Path(work) / "ready.mp4"
+        try:
+            encode(
+                [
+                    *FFMPEG,
+                    *LOCAL,
+                    "-i",
+                    str(media.path),
+                    "-map",
+                    "0:v:0",
+                    "-map",
+                    "0:a?",
+                    "-map_metadata",
+                    "-1",
+                    "-map_chapters",
+                    "-1",
+                    "-c",
+                    "copy",
+                    *(["-tag:v", "hvc1"] if media.codec == "hevc" else []),
+                    "-movflags",
+                    "+faststart",
+                    str(temp),
+                ],
+                controls,
+                0,
+                media.duration,
+                Path(work) / "remux.log",
+            )
+        except RuntimeError as exc:
+            raise RuntimeError(
+                "Could not copy all tracks into MP4. Try the normal editor export."
+            ) from exc
+        check = probe(temp)
+        if controls and controls.stop.is_set():
+            raise InterruptedError("Export cancelled")
+        if (
+            check.audio_count != media.audio_count
+            or check.codec != media.codec
+            or (check.width, check.height) != (media.width, media.height)
+            or abs(check.duration - media.duration) > 0.15
+            or (media.frames and check.frames != media.frames)
+        ):
+            raise RuntimeError("Source and MP4 do not match. Try the normal editor export.")
+        publish(temp, output)

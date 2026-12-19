@@ -36,7 +36,7 @@ Double-click **Game-Clip-Master.cmd** or run `.\.venv-gcm\Scripts\gcm.exe deskto
 | Direct an anime sequence | **Editor → AI director** offers editable shots, optional local Ollama suggestions and [Wan VACE generation](docs/editor.md#local-generation-setup) |
 | Recover an edit | **Editor → Drafts** |
 | Edit timed text and save SRT, ASS or selectable MP4 subtitles | [Editor → Captions](docs/editor.md#captions) |
-| Export H.264, HEVC or AV1 with NVENC or CPU | [MP4 settings](docs/editor.md#export-settings) next to **Export MP4** |
+| Export H.264, HEVC or AV1 with NVIDIA, Intel, AMD or CPU encoding | [MP4 settings](docs/editor.md#export-settings) next to **Export MP4** |
 | Mix game, mic, music and narration | [Editor → Audio](docs/editor.md#audio-mixer) |
 | Follow a moving subject in 9:16 | [Editor → Track](docs/editor.md#track-a-subject) |
 | Keep the entire HUD in a vertical clip | **MP4 settings → 9:16 → Full frame with blurred background** |

@@ -2,11 +2,12 @@
 
 import subprocess
 from dataclasses import dataclass
+from functools import lru_cache
 
 from ..media import FFMPEG, run
 
 CODECS = {"h264": "H.264", "hevc": "H.265", "av1": "AV1"}
-DEVICES = {"auto": "Auto", "nvenc": "NVENC", "cpu": "CPU"}
+DEVICES = {"auto": "Auto", "nvenc": "NVENC", "qsv": "Intel QSV", "amf": "AMD AMF", "cpu": "CPU"}
 PORTRAIT = {
     "crop": "Center crop",
     "fit": "Full frame with blurred background",
@@ -25,7 +26,8 @@ class Encoder:
     flags: tuple[str, ...]
 
     def args(self):
-        return ["-c:v", self.name, "-pix_fmt", "yuv420p", "-bf", "0", *self.flags]
+        pixels = "nv12" if self.name.endswith(("_qsv", "_amf")) else "yuv420p"
+        return ["-c:v", self.name, "-pix_fmt", pixels, "-bf", "0", *self.flags]
 
 
 SOFTWARE = {
@@ -45,15 +47,24 @@ SOFTWARE = {
 }
 
 
+@lru_cache(maxsize=24)
 def select_encoder(codec, device, size, fps):
     if codec not in CODECS or device not in DEVICES:
         raise ValueError("Choose a supported MP4 codec and encoder.")
     candidates = []
-    if device != "cpu":
+    if device in ("nvenc", "auto"):
         quality = {"h264": "21", "hevc": "24", "av1": "26"}[codec]
         flags = ("-preset", "p4", "-rc", "vbr", "-cq", quality, "-b:v", "0")
         candidates.append(Encoder(f"{codec}_nvenc", flags))
-    if device != "nvenc":
+    if device in ("qsv", "auto"):
+        candidates.append(Encoder(f"{codec}_qsv", ("-preset", "fast", "-global_quality", "22")))
+    if device in ("amf", "auto"):
+        candidates.append(
+            Encoder(
+                f"{codec}_amf", ("-quality", "balanced", "-rc", "cqp", "-qp_i", "20", "-qp_p", "23")
+            )
+        )
+    if device in ("auto", "cpu"):
         candidates.extend(SOFTWARE[codec])
     failures = []
     width, height = size
@@ -81,7 +92,7 @@ def select_encoder(codec, device, size, fps):
             failures.append(f"{candidate.name}: {str(exc)[:240]}")
     hint = (
         "Choose Auto to allow CPU encoding."
-        if device == "nvenc"
+        if device in ("nvenc", "qsv", "amf")
         else ("Check your FFmpeg build or choose another codec.")
     )
     raise RuntimeError(

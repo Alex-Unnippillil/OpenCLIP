@@ -56,7 +56,9 @@ class OutputSettings(QDialog):
             )
             self.device_help.setText(
                 {
-                    "auto": "Try NVIDIA first. If the test fails, use the same codec on the CPU.",
+                    "auto": "Test NVIDIA, Intel and AMD in order, then use the CPU if needed.",
+                    "qsv": "Use Intel Quick Sync. Requires an enabled compatible Intel GPU.",
+                    "amf": "Use the AMD hardware encoder. Requires a compatible AMD GPU.",
                     "nvenc": "Require NVIDIA hardware. Stop if the encoder test fails.",
                     "cpu": "Use a software encoder and leave the GPU free.",
                 }[self.device.currentData()]
