@@ -25,24 +25,48 @@ class Timeline:
     def clips(self):
         return self.plan["clips"]
 
-    def record(self, index):
+    def snapshot(self, index, fields):
+        return self.clips.copy(), index, {k: self.plan.get(k) for k in fields}
+
+    def record(self, index, fields=()):
         # Commands replace clips instead of mutating their dictionaries.
-        self.past.append((self.clips.copy(), index))
+        self.past.append(self.snapshot(index, fields))
         self.future.clear()
 
     def restore(self, index, redo=False):
         src, dst = (self.future, self.past) if redo else (self.past, self.future)
         if not src:
             return index
-        dst.append((self.clips.copy(), index))
-        self.plan["clips"], index = src.pop()
+        clips, previous, metadata = src.pop()
+        dst.append(self.snapshot(index, metadata))
+        self.plan["clips"], index = clips, previous
+        for key, value in metadata.items():
+            if value is None:
+                self.plan.pop(key, None)
+            else:
+                self.plan[key] = value
         return index
+
+    def finish_edit(self, index, transitions, title, description):
+        clips = []
+        for i, (clip, kind) in enumerate(zip(self.clips, transitions, strict=True)):
+            updated = clip.copy()
+            if i and kind != "cut":
+                updated["transition"] = kind
+            else:
+                updated.pop("transition", None)
+            clips.append(updated)
+        result = validate(self.plan | dict(clips=clips, title=title, description=description))
+        if result != self.plan:
+            self.record(index, ("title", "description"))
+            self.plan = result
 
     def split(self, index, seconds, fps):
         clip = self.clips[index]
         if not clip["start"] + 1 / fps - 1e-7 <= seconds <= clip["end"] - 1 / fps + 1e-7:
             raise ValueError("Move the playhead inside the cut, at least one frame from each end.")
         left, right = clip | {"end": seconds}, clip | {"start": seconds}
+        right.pop("transition", None)
         if "captions" in clip:
             left["captions"] = [
                 c | {"end": min(c["end"], seconds)}
@@ -110,7 +134,7 @@ class Timeline:
         save(path, plan)
 
 
-def preview(clip, style="Auto", ratio=None, portrait="crop"):
+def preview(clip, style="Auto", ratio=None, portrait="crop", *, cover=False):
     """Return a bounded PNG of the first visible frame, never launch the input."""
     from ..media import VIDEO
     from .render import framing
@@ -118,13 +142,16 @@ def preview(clip, style="Auto", ratio=None, portrait="crop"):
     source = local_path(local_path(clip["source"]).resolve(strict=True))
     if source.suffix.lower() not in VIDEO or not source.is_file():
         raise ValueError("Choose a local video.")
-    filters = framing(ratio or "16:9", 360 if ratio else 180, portrait, clip, still=True)
+    filters = framing(
+        ratio or "16:9", 720 if cover else 360 if ratio else 180, portrait, clip, still=True
+    )
     result = subprocess.run(
         [
             *FFMPEG,
             *LOCAL,
             "-ss",
             str(clip["start"]),
+            *(["-t", str(clip["end"] - clip["start"])] if cover else []),
             "-i",
             str(source),
             "-map",

@@ -54,6 +54,31 @@ def frame_counts(clips, fps):
         previous = boundary
 
 
+def transitions(clips, counts, i, fps):
+    """Pair outgoing and incoming effects without changing the edit clock."""
+    filters = []
+    for incoming, join in ((True, i), (False, i + 1)):
+        if not 0 < join < len(clips):
+            continue
+        kind = clips[join].get("transition", "cut")
+        span = min(max(2, round(fps * 0.16)), counts[join - 1] // 3, counts[join] // 3)
+        if kind == "cut" or span < 2:
+            continue
+        if kind == "blur":
+            # Progressively defocus across the seam. Limit work to the affected frames.
+            for offset, sigma in ((0, 8), (span // 2, 3)):
+                a, b = offset, (span // 2 if not offset else span) - 1
+                if not incoming:
+                    a, b = counts[i] - 1 - b, counts[i] - 1 - a
+                filters.append(f"gblur=sigma={sigma}:enable='between(n,{a},{b})'")
+        else:
+            color = {"dip": "black", "teal": "0x135456"}[kind]
+            start = 0 if incoming else counts[i] - 1 - span
+            action = "in" if incoming else "out"
+            filters.append(f"fade=t={action}:s={start}:n={span}:c={color}")
+    return "".join("," + part for part in filters)
+
+
 def encode(args, controls, elapsed, total, log):
     if controls is None:
         run(args, 3600)
@@ -189,6 +214,7 @@ def render(
             fit = framing(edl["aspect_ratio"], short_side, portrait, clip)
             source = sources[edl_path.parent / clip["source"]]
             length = counts[i] / fps
+            effects = transitions(edl["clips"], counts, i, fps)
             part = folder / f"part-{i}.mkv"
             # When a cut rounds up, hold its last frame and pad audio instead of
             # leaking footage or speech past the user's Out point.
@@ -212,7 +238,7 @@ def render(
                 "-map",
                 "0:v:0",
                 "-vf",
-                f"{fit},setsar=1,fps={fps}:start_time=0,tpad=stop_mode=clone:stop=2{filters}",
+                f"{fit},setsar=1,fps={fps}:start_time=0,tpad=stop_mode=clone:stop=2{filters}{effects}",
                 *encoder.args(),
             ]
             video_end = len(args)

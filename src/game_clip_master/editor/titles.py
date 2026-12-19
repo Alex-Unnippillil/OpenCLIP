@@ -87,8 +87,23 @@ def generate(clips, *, model, context="", transcript=False, frames=False, gguf=N
         raise ValueError("Add context, include captions or enable frame analysis first.")
     user = {"role": "user", "content": json.dumps(facts, ensure_ascii=False)}
     messages = [{"role": "system", "content": SYSTEM + " " + TONES[tone]}, user]
+    if frames:
+        if gguf is not None:
+            raise ValueError("Use an Ollama vision model to include frames.")
+        indices = sorted({0, len(clips) // 2, len(clips) - 1})
+        user["images"] = []
+        for i in indices:
+            c = clips[i]
+            at = (c["start"] + c["end"]) / 2
+            frame = preview(c | {"start": at}, ratio="16:9")
+            user["images"].append(base64.b64encode(frame).decode("ascii"))
+    return clean(complete(messages, SCHEMA, model, gguf))
+
+
+def complete(messages, schema, model, gguf=None, tokens=210, gpu=False):
+    """Share the local-only backend across copywriting and edit suggestions."""
     if gguf is not None:
-        if frames:
+        if any(m.get("images") for m in messages):
             raise ValueError("Use an Ollama vision model to include frames.")
         path = local_path(local_path(gguf).resolve(strict=True))
         if path.suffix.lower() != ".gguf" or not path.is_file():
@@ -99,32 +114,33 @@ def generate(clips, *, model, context="", transcript=False, frames=False, gguf=N
             raise RuntimeError(
                 "Install llama-cpp-python in the editor environment or select Ollama."
             ) from exc
-        with closing(Llama(model_path=str(path), n_ctx=4096, verbose=False)) as llm:
+        if gpu:
+            from llama_cpp import llama_supports_gpu_offload
+
+            if not llama_supports_gpu_offload():
+                raise RuntimeError(
+                    "This llama.cpp build uses CPU only. Clear GPU layers or use a GPU build."
+                )
+        with closing(
+            Llama(model_path=str(path), n_ctx=4096, n_gpu_layers=-1 if gpu else 0, verbose=False)
+        ) as llm:
             response = llm.create_chat_completion(
                 messages=messages,
-                response_format={"type": "json_object", "schema": SCHEMA},
+                response_format={"type": "json_object", "schema": schema},
                 temperature=0.25,
-                max_tokens=210,
+                max_tokens=tokens,
             )
         raw = response["choices"][0]["message"]["content"]
     else:
         model = cinema.local_model(model)
-        if frames:
-            indices = sorted({0, len(clips) // 2, len(clips) - 1})
-            user["images"] = []
-            for i in indices:
-                c = clips[i]
-                at = (c["start"] + c["end"]) / 2
-                frame = preview(c | {"start": at}, ratio="16:9")
-                user["images"].append(base64.b64encode(frame).decode("ascii"))
         payload = {
             "model": model,
             "messages": messages,
             "stream": False,
-            "format": SCHEMA,
-            "options": {"num_predict": 210, "temperature": 0.25},
+            "format": schema,
+            "options": {"num_predict": tokens, "temperature": 0.25},
         }
         raw = cinema.api(11434, "/api/chat", payload, timeout=120).get("message", {}).get("content")
     if not isinstance(raw, str) or len(raw) > 4096:
         raise ValueError("Local model returned an invalid response.")
-    return clean(json.loads(raw))
+    return json.loads(raw)

@@ -181,6 +181,20 @@ $cuts = & $gcm highlights .\round.mp4 --engine mobileclip2 --query "victory cele
 
 Use `gcm.exe` explicitly in PowerShell. Saved style, size, codec, encoder and vertical layout apply when their render flags are omitted. The last example assumes you saved a 9:16 edit. The portrait setting has no effect on a 16:9 edit.
 
+## Finish highlights
+
+![A local llama.cpp draft for the original demo with a frame, headline and transitions ready to review](screens/finish.png)
+
+Choose **Editor → AI finish** after trimming. All edits here work manually, including the thumbnail designer. The app seeks up to six times in the visible cuts and offers up to four frames. It favors sharpness, contrast, exposure and marked moments. The current playhead is included when that frame can be read. The initial ranking does not require a model.
+
+1. Select a frame. Edit the headline separately from the MP4 title. Pick **Mint**, **Amber** or **Frame only**. **Save thumbnail** writes a separate 1280×720 or 720×1280 PNG or JPEG from the graded, framed source. It leaves out subtitles and transitions. Save the image before closing the dialog.
+2. For model assistance, use **Models** to pick an installed local Ollama model or choose **llama.cpp** and a trusted GGUF file. Follow [Titles and descriptions](#titles-and-descriptions) for setup. **GPU layers** requests full layer offload in a compatible llama.cpp build. Leave it off to keep the GPU available while playing.
+3. Add a short description of the moment, especially for unlabelled OBS replays. **Use captions** includes text inside the trim. For a local Ollama vision model, **Use frames** includes up to four reduced images. With images off, a model sees frame quality scores and cut numbers. No footage is sent to a language model during capture.
+4. Choose **Suggest** for one local request covering a title, description, headline, frame choice and the first twelve transitions. Check names, game events and results. You can change any join by selecting the pair of cut numbers. Longer timelines retain any later transitions.
+5. **Apply edit** commits the text and transitions together. **Ctrl+Z** undoes this change. Use **Ctrl+P** to watch the finished edit. The regular spacebar player scrubs the sources. A saved thumbnail remains on disk even if you cancel or undo the edit.
+
+Cut, Dip to black, Teal fade and Defocus operate on the adjacent frames of each join. The effects shrink on short cuts and are skipped if either side is too short. They preserve frame count, audio timing and caption positions. The transition belongs to the incoming cut and follows it when moved.
+
 ## Titles and descriptions
 
 ![Reviewing a local draft based on the Skyline demo events](screens/titles.png)

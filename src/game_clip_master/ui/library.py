@@ -316,6 +316,8 @@ class Library:
         self.captions_button.setToolTip("Edit timed text or save SRT and ASS subtitles")
         self.director_button = button(bar, "AI director", self.director, "compact", "brand")
         bar = row(self.tool_groups, 7)
+        self.finish_button = button(bar, "AI finish", self.finish_edit, "compact", "bolt")
+        self.finish_button.setToolTip("Build a thumbnail, draft share text and choose transitions")
         self.title_button = button(bar, "Titles", self.titles, "compact")
         self.audio_button = button(bar, "Audio", self.audio, "compact")
         self.audio_button.setToolTip("Mix game, microphone, music and voiceover tracks")
@@ -454,6 +456,7 @@ class Library:
             self.captions_button,
             self.director_button,
             self.title_button,
+            self.finish_button,
             self.track_button,
             self.audio_button,
             self.transport.play,
@@ -516,6 +519,17 @@ class Library:
                 )
             dialog.deleteLater()
 
+    def finish_edit(self):
+        from .finishing import FinishDialog
+
+        if self.current():
+            self.transport.pause()
+            dialog = FinishDialog(self)
+            if dialog.exec():
+                self.rebuild(self.list.currentRow(), self.transport.scrub.value())
+                self.app.status.setText("Edit applied. Preview with Ctrl+P or undo with Ctrl+Z.")
+            dialog.deleteLater()
+
     def titles(self):
         from .titles import TitleDialog
 
@@ -523,7 +537,9 @@ class Library:
             self.transport.pause()
             dialog = TitleDialog(self)
             if dialog.exec():
+                self.timeline.record(self.list.currentRow(), ("title", "description"))
                 self.timeline.plan.update(dialog.result_text())
+                self.controls()
                 self.schedule_draft()
                 self.app.status.setText("Updated the title and description for this MP4.")
             dialog.deleteLater()
@@ -742,6 +758,8 @@ class Library:
                 f"{n:02}   {name[:22] + ('…' if len(name) > 22 else '')}\n        {length:.2f} s"
             )
             item.setToolTip(f"{name}\n{clip['source']}\n{clip['start']:.3f} – {clip['end']:.3f} s")
+            if n > 1 and clip.get("transition", "cut") != "cut":
+                item.setText(item.text() + "   ·   " + clip["transition"].title())
             if clip.get("track"):
                 item.setText(item.text() + "   ·   Tracked")
             self.list.addItem(item)
