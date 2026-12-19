@@ -7,11 +7,8 @@ from contextlib import ExitStack, closing
 from dataclasses import dataclass
 from itertools import chain
 
-import numpy as np
-from PIL import Image
-
 from .buffer import SegmentRing
-from .capture import Frame, FrameCapturer
+from .capture import Frame, FrameCapturer, resize
 from .capture.audio import AudioTrack
 from .controls import Controls, shortcut
 from .editor import save
@@ -61,7 +58,10 @@ class Session:
     def manual(self, until):
         while self.marks and self.marks[0] < until:
             time = self.marks.popleft()
-            yield self.store.event(time, "manual", 1.0), time
+            key = self.store.event(time, "manual", 1.0)
+            if self.events is not None:
+                self.events[key] = (time, "manual", 1.0)
+            yield key, time
 
     def record(self, key, source, start, end, live=False):
         self.store.attach(key, start, end, source)
@@ -131,6 +131,7 @@ class Session:
         max_width=1920,
         audio_device=None,
         hotkey=False,
+        replay=False,
     ):
         if duration is not None and (not math.isfinite(duration) or duration <= 0):
             raise ValueError("Duration must be positive")
@@ -152,16 +153,20 @@ class Session:
             size = width, max(2, round(h * width / w / 2) * 2)
             pool = stack.enter_context(ThreadPoolExecutor(max_workers=1))
             ring = SegmentRing(
-                self.store.folder, size, fps, self.config.pre, self.config.post, encoder
+                self.store.folder,
+                size,
+                fps,
+                self.config.pre,
+                self.config.post,
+                encoder,
+                replay=replay,
             )
             track = None
             stack.enter_context(ring)
             if audio_device is not None:
                 if audio_device < 0:
                     raise ValueError("Select an explicit non-negative input device")
-                track = capture.enter_context(
-                    AudioTrack(audio_device, ring.pre + ring.post + ring.lag + 5)
-                )
+                track = capture.enter_context(AudioTrack(audio_device, ring.limit + ring.lag + 5))
                 ring.audio = track
 
             previous = first.rgb
@@ -191,10 +196,7 @@ class Session:
                             "Encoder fell behind by over two seconds. Lower width or FPS."
                         )
                     rgb = frame.rgb
-                    if rgb.shape[:2] != (size[1], size[0]):
-                        rgb = np.asarray(
-                            Image.fromarray(rgb).resize(size, Image.Resampling.BILINEAR)
-                        )
+                    rgb = resize(rgb, size)
                     if not ring.frames:
                         previous = rgb
                     # A late read fills missed CFR slots with the last visible frame.
@@ -207,7 +209,10 @@ class Session:
                         ring.mark(key, when)
                     if pressed() or self.controls.mark.is_set():
                         self.controls.mark.clear()
-                        ring.mark(self.store.event(frame.time, "manual", 1.0), frame.time)
+                        key = self.store.event(frame.time, "manual", 1.0)
+                        if self.events is not None:
+                            self.events[key] = (frame.time, "manual", 1.0)
+                        ring.mark(key, frame.time)
                     if pending is not None and pending.done():
                         consume(pending)
                         pending = None
@@ -215,7 +220,7 @@ class Session:
                         next_sample = (
                             math.floor(frame.time * self.config.sample_fps + 1e-8) + 1
                         ) / self.config.sample_fps
-                        if pending is None:
+                        if analyzer is not None and pending is None:
                             audio = track.energy if track else frame.audio
                             waveform, rate = frame.pcm, frame.rate
                             if track and analyzer.audio_hook:
@@ -223,7 +228,7 @@ class Session:
                             pending = pool.submit(
                                 analyzer.sample, Frame(frame.time, rgb, audio, waveform, rate)
                             )
-                        else:
+                        elif pending is not None:
                             skipped += 1
                         self.controls.report(
                             ring.duration, self.scores, len(ring.pending) + len(ring.saved)
@@ -237,6 +242,16 @@ class Session:
                 consume(pending)
             ring.finish()
             for key, (path, start, end) in ring.exports.items():
+                # SQLite retains each trigger. The editor sees one cut for
+                # the union, anchored on the strongest (usually manual) mark.
+                keys = (key, *ring.saved[key])
+                for other in ring.saved[key]:
+                    self.store.attach(other, start, end, path)
+                if self.events is not None and len(keys) > 1:
+                    points = [self.events.pop(k) for k in keys]
+                    moment, _, score = max(points, key=lambda p: (p[2], p[1] == "manual"))
+                    labels = " + ".join(dict.fromkeys(p[1] for p in points))
+                    self.events[key] = (moment, labels[:200], score)
                 self.record(key, path, start, end, live=True)
         return self.finish() | {
             "encoder": ring.encoder,

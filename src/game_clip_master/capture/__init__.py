@@ -20,3 +20,16 @@ class FrameCapturer(Protocol):
     def frames(self) -> Iterator[Frame]:
         """Produce RGB24 frames in timestamp order and release handles on close."""
         raise NotImplementedError
+
+
+def resize(rgb, size):
+    """Scale directly from the capture array, without constructing a PIL frame."""
+    if rgb.shape[:2] == size[::-1]:
+        return rgb
+    try:
+        import cv2
+    except ImportError:
+        from PIL import Image
+
+        return np.asarray(Image.fromarray(rgb).resize(size, Image.Resampling.BILINEAR))
+    return cv2.resize(rgb, size, interpolation=cv2.INTER_LINEAR)

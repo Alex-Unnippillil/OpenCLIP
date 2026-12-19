@@ -210,6 +210,7 @@ def watch(
                         max_width=width,
                         audio_device=values["input_id"],
                         hotkey=values["hotkey"],
+                        replay=True,
                     )
                 except RuntimeError as exc:
                     if str(exc) != "No frames captured" or controls.guard():
@@ -223,3 +224,40 @@ def watch(
     finally:
         controls.guard = None
     return "Automatic highlights off"
+
+
+def replay_session(home, values, controls, source, mode="manual", prompt=""):
+    """Whole-monitor, explicit replay with optional local automatic saves."""
+    from .fusion import Scorer
+    from .vision import PROMPTS, Motion
+
+    width, fps = QUALITY[values["quality"]]
+    seconds = values["seconds"]
+    analyzer = None
+    if mode == "motion":
+        analyzer = Analyzer(Motion())
+    elif mode in VISION:
+        path = resolve(home, mode)["path"]
+        prompts = (prompt.strip()[:180], *PROMPTS[-2:]) if prompt.strip() else PROMPTS
+        analyzer = Analyzer(
+            OpenCLIP(values["device"], *VISION[mode], checkpoint=path, prompts=prompts)
+        )
+    elif mode != "manual":
+        raise ValueError("Select a replay mode")
+    # Restrict automatic capture to at most one clip per three windows.
+    # Hotkey saves bypass that budget and never require model inference.
+    post = seconds * 0.3 if analyzer else 1 / fps
+    config = Settings(seconds - post, post, 3, fps)
+    if controls.stop.is_set():
+        raise InterruptedError("Replay cancelled")
+    with Store(values["folder"]) as store:
+        session = Session(store, Scorer(cooldown=seconds * 3), config, controls, keep_events=True)
+        return session.live(
+            source,
+            analyzer,
+            fps=fps,
+            max_width=width,
+            audio_device=values["input_id"],
+            hotkey=values["hotkey"],
+            replay=True,
+        )

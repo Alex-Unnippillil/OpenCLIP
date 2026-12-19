@@ -4,6 +4,8 @@ import math
 import os
 import shutil
 import subprocess
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory, TemporaryFile
@@ -19,16 +21,20 @@ class Window:
     key: int
     start: float
     end: float
+    others: tuple[int, ...] = ()
 
 
 class SegmentRing:
-    """One-second keyframed MKV segments. Pin matching spans until export on stop.
+    """One-second keyframed MKV segments with optional fast desktop replay.
 
-    All methods run on the recording thread. A separate inference worker may lag
-    by at most lag seconds. Snapshot links survive deletion of old ring entries.
+    Only the capture thread owns the ring. The writer gets immutable snapshots.
+    Desktop saves start on a keyframe so the running encoder never has to encode
+    the same video twice. Exact CLI cuts retain their frame-accurate transcode.
     """
 
-    def __init__(self, directory, size, fps=30, pre=8, post=4, encoder="h264_nvenc", lag=3):
+    def __init__(
+        self, directory, size, fps=30, pre=8, post=4, encoder="h264_nvenc", lag=3, *, replay=False
+    ):
         self.output = Path(directory)
         self.output.mkdir(exist_ok=True, parents=True)
         width, height = size
@@ -40,6 +46,9 @@ class SegmentRing:
         self.pre, self.post, self.lag, self.fps = pre, post, lag, fps
         self.encoder, self.args = negotiate(encoder, width, height, fps)
         self.frames = self.oldest = self.closed = 0
+        self.replay = replay
+        self.limit = 2 * (pre + post) + 1
+        self.writes = deque()
         self.pending = []
         self.saved = {}
         self.exports = {}
@@ -50,6 +59,7 @@ class SegmentRing:
         self.temp = TemporaryDirectory(dir=self.output, prefix="ring-")
         self.root = Path(self.temp.name)
         self.log = TemporaryFile()
+        self.writer = ThreadPoolExecutor(max_workers=1)
         try:
             self.proc = subprocess.Popen(
                 [
@@ -81,6 +91,7 @@ class SegmentRing:
                 start_new_session=os.name != "nt",
             )
         except BaseException:
+            self.writer.shutdown()
             self.log.close()
             self.temp.cleanup()
             raise
@@ -115,9 +126,19 @@ class SegmentRing:
         end = max(
             (round(time * self.fps) + 1) / self.fps, round((time + self.post) * self.fps) / self.fps
         )
+        if self.replay:
+            start = math.floor(start)
+            # A late model result can precede a manual marker. Preserve both
+            # and bound the union even when detections keep arriving.
+            for i, prior in reversed(list(enumerate(self.pending))):
+                left, right = min(prior.start, start), max(prior.end, end)
+                if start < prior.end and prior.start < end and right - left <= self.limit:
+                    self.pending[i] = Window(prior.key, left, right, (*prior.others, key))
+                    return
         self.pending.append(Window(key, start, end))
 
     def _rotate(self, final=False):
+        self._collect()
         # A new file guarantees that the preceding segment has been closed.
         while self.segment(self.closed + 1).exists():
             self.closed += 1
@@ -141,7 +162,13 @@ class SegmentRing:
             (folder / "parts.txt").write_text("".join(names), encoding="ascii")
             if self.audio is not None:
                 self.audio.save(folder / "audio.wav", event.start, end)
-            self.saved[event.key] = (folder, event.start, end)
+            self.saved[event.key] = event.others
+            # Bound snapshots to one write and one queued job. Surface I/O
+            # failures to the capture thread, including the last write on stop.
+            self._collect(block=len(self.writes) >= 2)
+            self.writes.append(
+                self.writer.submit(self._export, event.key, folder, event.start, end)
+            )
             self.pending.remove(event)
         keep = min(
             [max(0, self.duration - self.pre - self.lag - 1), *(e.start for e in self.pending)]
@@ -149,6 +176,48 @@ class SegmentRing:
         while self.oldest < min(self.closed, math.floor(keep)):
             self.segment(self.oldest).unlink()
             self.oldest += 1
+
+    def _collect(self, block=False):
+        while self.writes and (block or self.writes[0].done()):
+            key, result = self.writes.popleft().result()
+            self.exports[key] = result
+            block = False
+
+    def _export(self, key, folder, start, end):
+        dest = self.output / f"event-{key:06d}.mkv"
+        audio = []
+        if self.audio is not None:
+            audio = [
+                "-itsoffset",
+                str(start % 1),
+                "-i",
+                str(folder / "audio.wav"),
+                "-map",
+                "0:v:0",
+                "-map",
+                "1:a:0",
+                "-c:a",
+                "aac",
+            ]
+        video = ["-c:v", "copy"] if self.replay else ["-ss", str(start % 1), *self.args]
+        run(
+            [
+                *FFMPEG,
+                "-f",
+                "concat",
+                "-safe",
+                "1",
+                "-i",
+                str(folder / "parts.txt"),
+                *audio,
+                *video,
+                "-t",
+                str(end - start),
+                str(dest),
+            ]
+        )
+        shutil.rmtree(folder)
+        return key, (dest.resolve(), start, end)
 
     def _error(self):
         self.log.seek(0)
@@ -167,41 +236,8 @@ class SegmentRing:
             self._rotate(final=True)
             if self.closed != math.ceil(self.duration):
                 raise RuntimeError("Unexpected segment count. Check encoder keyframe support.")
-            for key, (folder, start, end) in self.saved.items():
-                dest = self.output / f"event-{key:06d}.mkv"
-                audio_args = []
-                if self.audio is not None:
-                    audio_args = [
-                        "-itsoffset",
-                        str(start % 1),
-                        "-i",
-                        str(folder / "audio.wav"),
-                        "-map",
-                        "0:v:0",
-                        "-map",
-                        "1:a:0",
-                        "-c:a",
-                        "aac",
-                    ]
-                run(
-                    [
-                        *FFMPEG,
-                        "-f",
-                        "concat",
-                        "-safe",
-                        "1",
-                        "-i",
-                        str(folder / "parts.txt"),
-                        *audio_args,
-                        "-ss",
-                        str(start % 1),
-                        "-t",
-                        str(end - start),
-                        *self.args,
-                        str(dest),
-                    ]
-                )
-                self.exports[key] = (dest.resolve(), start, end)
+            while self.writes:
+                self._collect(block=True)
         finally:
             self._cleanup()
 
@@ -212,6 +248,7 @@ class SegmentRing:
         if not self.proc.stdin.closed:
             self.proc.stdin.close()
         self.proc = None
+        self.writer.shutdown()
         self.log.close()
         self.temp.cleanup()
 

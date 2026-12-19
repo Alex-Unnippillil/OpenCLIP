@@ -38,6 +38,7 @@ from ..workbench import (
     QUALITY,
     Preferences,
     check_window,
+    replay_session,
     scan_game,
     watch,
 )
@@ -150,6 +151,8 @@ class Window(QMainWindow):
         )
         self.play_export.hide()
         self.locate_export.hide()
+        self.save_replay = button(footer, "Save moment", self.mark_replay, "primary")
+        self.save_replay.hide()
         self.finish_button = button(footer, "Stop", self.stop, "record")
         self.finish_button.hide()
         self.views = {}
@@ -250,6 +253,9 @@ class Window(QMainWindow):
         left.addSpacing(6)
         bar = row(left)
         self.arm = button(bar, " Enable auto capture", self.toggle_auto, "primary", "play")
+        self.replay = button(bar, "Instant replay", self.start_replay)
+        self.replay.setToolTip("Keep only marked moments on the selected monitor")
+        self.locked.append(self.replay)
         self.events_link = button(bar, "Game events", lambda: self.show_page("Game events"))
         self.demo_button = button(bar, "Try demo", self.demo, "compact")
         self.demo_button.setToolTip(
@@ -522,7 +528,7 @@ class Window(QMainWindow):
         )
         check(
             card,
-            "Ctrl+Alt+F8 saves a moment during auto capture",
+            "Ctrl+Alt+F8 saves a moment in auto capture or replay",
             self.values["hotkey"],
             lambda v: self.update_pref("hotkey", v),
         )
@@ -566,7 +572,7 @@ class Window(QMainWindow):
         card = panel(layout)
         text(card, "Recording devices", "headline")
         self.option(
-            card, "Manual recording monitor", "monitor", {n: f"Monitor {n}" for n in range(10)}
+            card, "Manual and replay monitor", "monitor", {n: f"Monitor {n}" for n in range(10)}
         )
         text(
             card,
@@ -804,6 +810,89 @@ class Window(QMainWindow):
                 self.status.setText,
             )
 
+    def mark_replay(self):
+        if self.busy in ("Auto", "Replay") and not self.controls.stop.is_set():
+            self.controls.mark.set()
+            self.status.setText("Moment marked")
+
+    def start_replay(self):
+        values = self.values
+        monitor, seconds = values["monitor"], values["seconds"]
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Instant replay")
+        dialog.setFixedWidth(480)
+        form = box(dialog, pad=22, gap=12)
+        text(form, f"Monitor {monitor}   /   {seconds} seconds", "headline")
+        text(
+            form,
+            f"{values['quality']}   ·   "
+            + ("Audio off" if values["input_id"] is None else f"Audio input {values['input_id']}"),
+            "mint",
+        )
+        text(
+            form,
+            "This buffers the entire monitor on disk until you stop, even when you switch apps. Close private windows first. Only saved moments remain.",
+            "sub",
+            True,
+        )
+        mode = choice(
+            form,
+            {
+                "manual": "Only when I mark a moment",
+                "motion": "Also save bursts of motion and sound",
+                "mobileclip2": "Also match a scene · local MobileCLIP2",
+                "openclip": "Also match a scene · local OpenCLIP",
+            },
+            "manual",
+        )
+        prompt = QLineEdit()
+        prompt.setMaxLength(180)
+        prompt.setPlaceholderText("Optional scene, e.g. a victory screen")
+        form.addWidget(prompt)
+        help_text = text(form, "", "sub", True)
+
+        def explain():
+            ai = mode.currentData() in ("mobileclip2", "openclip")
+            prompt.setVisible(ai)
+            help_text.setText(
+                (
+                    "Press Ctrl+Alt+F8 or click Save moment. "
+                    if values["hotkey"]
+                    else "Click Save moment. "
+                )
+                + (
+                    "Keep the previous window, including the mark."
+                    if mode.currentData() == "manual"
+                    else f"Keep 70% before and 30% after each mark. Automatic saves are at least {seconds * 3}s apart."
+                )
+                + (" Prepare weights in Settings first." if ai else "")
+            )
+
+        mode.currentIndexChanged.connect(explain)
+        explain()
+        bar = row(form)
+        bar.addStretch()
+        button(bar, "Cancel", dialog.reject)
+        button(bar, "Start buffering", dialog.accept, "primary")
+        if dialog.exec():
+            selected, query = mode.currentData(), prompt.text()
+            fps = QUALITY[values["quality"]][1]
+
+            def finished(result):
+                if result["edl"]:
+                    self.ready(result)
+                else:
+                    self.status.setText("No moments saved. Replay buffer cleared.")
+
+            self.run(
+                "Replay",
+                lambda: replay_session(
+                    self.pref.home, values, self.controls, DXCam(fps, monitor), selected, query
+                ),
+                finished,
+            )
+            self.state.setText(f"REPLAY   /   MONITOR {monitor}")
+
     def toggle_manual(self):
         if self.busy == "Manual":
             self.stop()
@@ -855,10 +944,13 @@ class Window(QMainWindow):
         self.arm.setEnabled(self.busy in ("", "Auto"))
         self.arm.setText(" Disable auto capture" if self.busy == "Auto" else " Enable auto capture")
         self.record.setText(" Stop" if self.busy == "Manual" else " Record")
+        self.save_replay.setVisible(self.busy == "Replay")
+        self.save_replay.setEnabled(True)
         self.finish_button.setVisible(
             self.busy
             in (
                 "Manual",
+                "Replay",
                 "Auto",
                 "Import",
                 "Window check",
@@ -877,6 +969,7 @@ class Window(QMainWindow):
 
     def stop(self):
         self.controls.stop.set()
+        self.save_replay.setEnabled(False)
         self.finish_button.setEnabled(False)
         self.status.setText(
             "Stopping…" if self.busy == "Window check" else "Finishing local files…"
@@ -899,6 +992,13 @@ class Window(QMainWindow):
                     continue
                 if self.busy == "Manual":
                     self.elapsed.setText(clock(seconds))
+                if self.busy == "Replay":
+                    if not self.controls.stop.is_set():
+                        hint = "Ctrl+Alt+F8" if self.values["hotkey"] else "Shortcut off"
+                        self.status.setText(
+                            f"Buffering   ·   {clock(seconds)}   ·   {events} clips   ·   {hint}"
+                        )
+                    continue
                 if self.busy in ("Export", "Preview") and not self.controls.stop.is_set():
                     operation = "Preparing preview" if self.busy == "Preview" else "Exporting MP4"
                     self.status.setText(
@@ -918,9 +1018,11 @@ class Window(QMainWindow):
                 if self.stack.currentWidget() is self.views["Clip library"]:
                     self.library.refresh()
             elif key == "waiting":
+                self.save_replay.hide()
                 self.state.setText("WAITING FOR GAME")
                 self.status.setText("Switch to an enabled game. No window is being recorded.")
             else:
+                self.save_replay.setVisible(self.busy == "Auto" and key == "recording")
                 self.state.setText(f"{key.upper()}   /   {value}")
         if not self.task.done():
             return

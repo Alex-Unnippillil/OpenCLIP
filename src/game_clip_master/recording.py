@@ -8,9 +8,9 @@ from itertools import chain
 from tempfile import TemporaryFile
 
 import numpy as np
-from PIL import Image
 
 from .buffer.encoder import negotiate
+from .capture import resize
 from .capture.audio import AudioTrack
 from .editor import save
 from .media import FFMPEG, probe, run
@@ -95,10 +95,7 @@ def record(store, source, controls, width, fps, max_seconds, device=None):
                     if index - count > fps * 2:
                         raise RuntimeError("Encoding fell behind. Reduce manual quality.")
                     rgb = frame.rgb
-                    if rgb.shape[:2] != (height, width):
-                        rgb = np.asarray(
-                            Image.fromarray(rgb).resize((width, height), Image.Resampling.BILINEAR)
-                        )
+                    rgb = resize(rgb, (width, height))
                     current = memoryview(np.ascontiguousarray(rgb)).cast("B")
                     while count < index:
                         proc.stdin.write(previous if previous is not None else current)

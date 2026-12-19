@@ -46,7 +46,7 @@ Double-click **Game-Clip-Master.cmd** or run `.\.venv-gcm\Scripts\gcm.exe deskto
 3. Choose **Capture → Enable auto capture** and switch to a checked game. Automatic highlights use the focused game window. **Ctrl+Alt+F8** marks a moment. Switching away finalizes that session. Press **Stop** to disarm. Review your results in **Clip library**.
 4. For a continuous recording, press **Record** under **Manual recording**. This records the entire selected monitor until stopped or the time limit is reached. Audio starts off. Confirm the optional input under **Settings** before recording.
 
-The native Qt desktop works without a model download. Its default detector reads visible announcements with local Windows OCR. For the classic Tk controls and whole-monitor replay use **System → Advanced tools** or `gcm.exe desktop --classic`.
+The native Qt desktop works without a model download. Its default detector reads visible announcements with local Windows OCR. For the classic Tk controls use **System → Advanced tools** or `gcm.exe desktop --classic`.
 
 | Goal | Guide or command |
 | --- | --- |
@@ -108,6 +108,14 @@ ffprobe -v error -show_entries stream=width,height,avg_frame_rate "$demo\vertica
 ```
 
 Expect 1080 × 1920 at 30 FPS. For Studio integration, pass a finished recording to `.\tools\Scan-StudioRecording.ps1 -Source "$demo\game.mp4" -MarkAt 3`. The bridge invokes the isolated CLI, reads its JSON, and exports a new MP4 into Studio's local exports folder. Refresh the Studio library. Nothing is injected into the running GUI.
+
+### Instant replay in the desktop
+
+Choose **Capture → Instant replay** to buffer the entire selected monitor. Review the monitor and audio setting first. This mode keeps running when you switch applications. Choose **Start buffering**, then **Ctrl+Alt+F8** or **Save moment** to keep the last 10 to 120 seconds. Press **Stop** to clear the temporary buffer and open the saved clips together. No marks means no saved video. Use **Enable auto capture** for a focused game window.
+
+Motion detection and the optional prepared MobileCLIP2 and OpenCLIP models can also mark moments. Enter a scene to match or use the default combat, victory and objective prompts. These modes keep 70% before and 30% after a mark. Automatic saves in Instant replay are spaced at least three clip lengths apart. Manual marks always work independently.
+
+Both native desktop replay paths use a rolling set of local one-second segments and a single background writer. The writer copies compressed video starting at the preceding keyframe, so a clip can contain less than one extra second of lead-in. Overlapping pending marks share a file up to twice the clip length plus a second. The database keeps every trigger. Already completed files are independent. The CLI retains exact trims.
 
 ### Live replay
 

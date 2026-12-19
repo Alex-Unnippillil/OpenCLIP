@@ -98,7 +98,7 @@ class Store:
           ORDER BY s.started_utc DESC, e.id DESC""",
             (int(archived),),
         )
-        return [
+        entries = [
             dict(
                 session=sid,
                 started=date,
@@ -114,6 +114,22 @@ class Store:
             )
             for sid, date, source, label, path, start, end, event, moment, latest in rows
         ]
+
+        # Several live triggers can share one replay. Imported cuts from
+        # the same long recording are still individually addressable.
+        unique = {}
+        for entry in entries:
+            key = (entry["session"], entry["path"])
+            if Path(entry["path"]).parent != self.root / "sessions" / entry["session"]:
+                key = entry["event"]
+            if key in unique:
+                prior = unique[key]
+                if entry["label"] not in prior["label"].split(" + "):
+                    prior["label"] = entry["label"] + " + " + prior["label"]
+                prior["event"] = entry["event"]
+            else:
+                unique[key] = entry
+        return list(unique.values())
 
     def archive(self, session_ids, archive=True):
         sql = (
