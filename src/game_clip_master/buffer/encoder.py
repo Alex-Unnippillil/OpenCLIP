@@ -1,4 +1,4 @@
-"""Negotiate the installed encoder and run a real encode before accepting NVENC."""
+"""Negotiate the installed encoder and run a real encode before accepting hardware."""
 
 import re
 import subprocess
@@ -9,9 +9,12 @@ from ..media import FFMPEG, run
 NVENC = ("h264_nvenc", "hevc_nvenc", "av1_nvenc")
 
 
+H264 = ("h264_nvenc", "h264_qsv", "h264_amf", "libx264")
+
+
 def encoders():
     listing = run(["ffmpeg", "-hide_banner", "-encoders"], 12)
-    return [name for name in (*NVENC, "libx264") if re.search(rf"\b{name}\b", listing)]
+    return [name for name in (*NVENC, *H264[1:]) if re.search(rf"\b{name}\b", listing)]
 
 
 def flags(name, fps):
@@ -19,7 +22,7 @@ def flags(name, fps):
         "-c:v",
         name,
         "-pix_fmt",
-        "yuv420p",
+        "nv12" if name in ("h264_qsv", "h264_amf") else "yuv420p",
         "-g",
         str(fps),
         "-bf",
@@ -29,6 +32,10 @@ def flags(name, fps):
     ]
     if name == "libx264":
         return [*args, "-preset", "veryfast", "-tune", "zerolatency", "-sc_threshold", "0"]
+    if name == "h264_qsv":
+        return [*args, "-preset", "veryfast", "-global_quality", "22"]
+    if name == "h264_amf":
+        return [*args, "-quality", "speed", "-rc", "cqp", "-qp_i", "21", "-qp_p", "23"]
     help_text = run(["ffmpeg", "-hide_banner", "-h", f"encoder={name}"], 10)
     options = set(re.findall(r"(?m)^\s+-(\w+)\s", help_text))
     if "preset" in options and re.search(r"(?m)^\s+p4\s", help_text):
@@ -42,11 +49,11 @@ def flags(name, fps):
 
 @lru_cache(maxsize=16)
 def negotiate(requested, width, height, fps):
-    if requested not in (*NVENC, "libx264"):
+    if requested not in (*NVENC, *H264, "auto"):
         raise ValueError("Unknown video encoder")
     available = encoders()
     errors = []
-    for name in dict.fromkeys([requested, "libx264"]):
+    for name in H264 if requested == "auto" else dict.fromkeys([requested, "libx264"]):
         if name not in available:
             errors.append(f"{name} unavailable")
             continue

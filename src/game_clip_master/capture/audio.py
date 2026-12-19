@@ -17,7 +17,7 @@ class AudioTrack:
         self.blocks = deque()
         self.lock = threading.Lock()
         self.count = self.overflows = 0
-        self.energy = None
+        self.energy = self.peak = None
 
     def __enter__(self):
         import sounddevice as sd
@@ -47,6 +47,7 @@ class AudioTrack:
             if status:
                 self.overflows += 1
             self.energy = min(1.0, 5 * energy)
+            self.peak = max(self.peak or 0, self.energy)
             self.blocks.append((self.count, block))
             self.count += frames
             while (
@@ -54,6 +55,11 @@ class AudioTrack:
                 and self.blocks[0][0] + len(self.blocks[0][1]) // 2 <= self.count - self.history
             ):
                 self.blocks.popleft()
+
+    def take_peak(self):
+        with self.lock:
+            result, self.peak = self.peak, None
+            return result
 
     def samples(self, first, last):
         with self.lock:

@@ -221,7 +221,7 @@ class Session:
                             math.floor(frame.time * self.config.sample_fps + 1e-8) + 1
                         ) / self.config.sample_fps
                         if analyzer is not None and pending is None:
-                            audio = track.energy if track else frame.audio
+                            audio = track.take_peak() if track else frame.audio
                             waveform, rate = frame.pcm, frame.rate
                             if track and analyzer.audio_hook:
                                 waveform, rate = track.recent(2), track.rate

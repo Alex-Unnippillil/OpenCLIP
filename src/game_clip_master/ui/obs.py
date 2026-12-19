@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 
 from ..capture.obs import ObsLink, import_replay
 from ..editor.timeline import Timeline
+from ..highlights import scan
 from ..media import local_path
 from .art import Hero
 from .widgets import box, button, panel, row, text
@@ -53,6 +54,8 @@ class ObsPanel:
         text(head, "Recent replays", "headline")
         head.addStretch()
         self.assemble = button(head, "Edit selected", self.combine, "compact")
+        self.pick = button(head, "Auto highlights", lambda: self.combine(True), "compact")
+        self.pick.setToolTip("Select action and sound bursts from the selected replays")
         self.recent = QListWidget()
         self.recent.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)
         self.recent.setMinimumHeight(116)
@@ -190,6 +193,7 @@ class ObsPanel:
         self.save.setText("Saving…" if self.link.saving else "Save replay")
         self.edit.setEnabled(bool(self.latest) and not app.busy)
         self.assemble.setEnabled(bool(self.recent.selectedItems()) and not app.busy)
+        self.pick.setEnabled(self.assemble.isEnabled())
 
     def saved(self, path):
         if not self.link or path in self.jobs:
@@ -238,7 +242,7 @@ class ObsPanel:
         if self.latest:
             self.app.library.load(self.latest)
 
-    def combine(self):
+    def combine(self, auto=False):
         if self.app.busy:
             return
         selected = sorted(self.recent.selectedItems(), key=self.recent.row, reverse=True)
@@ -251,10 +255,18 @@ class ObsPanel:
             self.note.setText(str(exc))
             return
         library = self.app.library
-        if library.load(paths[0]) and extra:
+        if not library.load(paths[0]):
+            return
+        if extra:
             library.timeline.record(0)
             library.timeline.clips.extend(extra)
             library.rebuild(0)
+        if auto:
+            sources = [c["source"] for c in library.timeline.clips]
+            values = self.app.values
+            self.app.run(
+                "Search", lambda: scan(sources, values, self.app.controls), self.app.apply_moments
+            )
 
     def closed(self, message):
         old, self.link = self.link, None

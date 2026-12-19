@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from . import banners
+from .buffer.encoder import H264
 from .capture.file import VideoFile
 from .capture.windows import WindowsCapture
 from .games import (
@@ -19,6 +20,7 @@ from .games import (
     foreground,
     validate_games,
 )
+from .highlights import COUNTS, LENGTHS, LEVELS, ReplayActivity
 from .media import local_path
 from .pipeline import Session, Settings
 from .storage import Store
@@ -46,6 +48,11 @@ def initial(home):
         manual_quality="1080p · 30 fps",
         seconds=30,
         minutes=60,
+        auto_moments=True,
+        moment_length=8,
+        moment_count=5,
+        sensitivity="Balanced",
+        capture_encoder="auto",
         style="Auto",
         notify=True,
         folder=str(home),
@@ -74,6 +81,10 @@ def validate(values):
         ("manual_quality", QUALITY),
         ("seconds", DURATIONS),
         ("minutes", LIMITS),
+        ("moment_length", LENGTHS),
+        ("moment_count", COUNTS),
+        ("sensitivity", LEVELS),
+        ("capture_encoder", ("auto", *H264)),
         ("style", STYLES),
         ("detector", DETECTORS),
         ("device", ("cpu", "cuda")),
@@ -82,7 +93,7 @@ def validate(values):
             raise ValueError(f"Invalid {key}")
     if not local_path(values["folder"]).is_absolute():
         raise ValueError("Use an absolute library folder")
-    for key in ("hotkey", "notify"):
+    for key in ("hotkey", "notify", "auto_moments"):
         if type(values[key]) is not bool:
             raise ValueError(f"Check {key}")
     for key in ("monitor", "input_id"):
@@ -212,6 +223,7 @@ def watch(
                         source,
                         Analyzer(vision),
                         fps=fps,
+                        encoder=values["capture_encoder"],
                         max_width=width,
                         audio_device=values["input_id"],
                         hotkey=values["hotkey"],
@@ -234,13 +246,20 @@ def watch(
 def replay_session(home, values, controls, source, mode="manual", prompt=""):
     """Whole-monitor, explicit replay with optional local automatic saves."""
     from .fusion import Scorer
-    from .vision import PROMPTS, Motion
+    from .vision import PROMPTS
 
     width, fps = QUALITY[values["quality"]]
     seconds = values["seconds"]
     analyzer = None
+    gate = Scorer(cooldown=seconds * 3)
     if mode == "motion":
-        analyzer = Analyzer(Motion())
+        analyzer = ReplayActivity(values["sensitivity"])
+        gate = Scorer(
+            threshold=LEVELS[values["sensitivity"]],
+            hysteresis=0.08,
+            window=0.2,
+            cooldown=seconds * 3,
+        )
     elif mode in VISION:
         path = resolve(home, mode)["path"]
         prompts = (prompt.strip()[:180], *PROMPTS[-2:]) if prompt.strip() else PROMPTS
@@ -256,11 +275,12 @@ def replay_session(home, values, controls, source, mode="manual", prompt=""):
     if controls.stop.is_set():
         raise InterruptedError("Replay cancelled")
     with Store(values["folder"]) as store:
-        session = Session(store, Scorer(cooldown=seconds * 3), config, controls, keep_events=True)
+        session = Session(store, gate, config, controls, keep_events=True)
         return session.live(
             source,
             analyzer,
             fps=fps,
+            encoder=values["capture_encoder"],
             max_width=width,
             audio_device=values["input_id"],
             hotkey=values["hotkey"],

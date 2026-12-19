@@ -11,6 +11,18 @@
 
 **Import video** opens a recording as a new edit. **Add video** appends a recording to the existing sequence. From **Clip library**, use **More → Append to sequence** to combine cuts from different sessions. Library **Open** plays the full source. **Edit** opens the selected interval.
 
+## Automatically select moments
+
+* **Manual recording** keeps a full copy. Leave **Select highlights when I stop** on for a first cut. Click **Mark moment** or press **Ctrl+Alt+F8** during capture to prioritize a play. Turn selection off to record the full video alone.
+* For an existing file choose **Import video → Auto highlights**. For short OBS saves choose **Capture → OBS Replay → Auto highlights**. These scan the selected files from beginning to end. Long imports take time to decode. You can stop the scan.
+* For a rolling buffer choose **Instant replay**. Motion mode uses the same activity detector with a cooldown. It saves individual windows. For game-specific events use **Game events** and enable auto capture.
+
+Under **Settings → Recording and automatic highlights**, choose an encoder. Auto tries a short FFmpeg encode with NVIDIA NVENC, Intel Quick Sync and AMD AMF in order, then CPU x264. The selected hardware must work at the requested size and frame rate. OBS controls its own encoder.
+
+**Balanced** is the starting sensitivity. Choose **Selective** for busy games or **Sensitive** for quieter footage. The detector samples up to three small frames per second and looks for sustained movement above the recent baseline or a jump in available audio. It can miss plays or pick menu changes. It does not identify wins or kills. Live manual capture uses frames already in memory.
+
+Manual recording and Auto highlights imports target five eight-second cuts by default. Change the target and length in Settings. Marks take priority and can exceed the target. Overlapping marks merge. Remaining picks avoid overlaps and play in source order. No picks leaves the full edit open. Press **Ctrl+Z** immediately after auto selection to restore the full sequence. Automatic picks never trigger an export or upload.
+
 ## Build a highlight reel
 
 1. Use **Capture → OBS Replay → Edit selected** or open **Try demo**. Trim any footage you want to exclude and click **Apply** before opening **Editor → AI reel**.

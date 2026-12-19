@@ -12,7 +12,9 @@ import numpy as np
 from .buffer.encoder import negotiate
 from .capture import resize
 from .capture.audio import AudioTrack
+from .controls import shortcut
 from .editor import save
+from .highlights import Detector, select
 from .media import FFMPEG, probe, run
 
 
@@ -35,7 +37,7 @@ def add_media(store, path, label, source=None, fps=30):
     return {"session": store.session, "edl": str(plan), "events": 1, "output": str(media.path)}
 
 
-def record(store, source, controls, width, fps, max_seconds, device=None):
+def record(store, source, controls, width, fps, max_seconds, device=None, *, preferences=None):
     if not (0 < max_seconds <= 7200 and 1 <= fps <= 120 and width >= 2):
         raise ValueError("Check recording duration and quality")
     if device is not None and device < 0:
@@ -43,6 +45,10 @@ def record(store, source, controls, width, fps, max_seconds, device=None):
     store.start("Manual recording")
     video = store.folder / "recording.mkv"
     sound = store.folder / "input.wav"
+    options = preferences or {}
+    detector = Detector(options["sensitivity"]) if options.get("auto_moments") else None
+    repeated = 0
+    shortcut_failed = False
     count = 0
     track = None
     with ExitStack() as stack:
@@ -53,7 +59,12 @@ def record(store, source, controls, width, fps, max_seconds, device=None):
         h, w = first.rgb.shape[:2]
         width = min(w, width) // 2 * 2
         height = max(2, round(h * width / w / 2) * 2)
-        codec, flags = negotiate("h264_nvenc", width, height, fps)
+        codec, flags = negotiate(options.get("capture_encoder", "auto"), width, height, fps)
+        try:
+            pressed = stack.enter_context(shortcut(bool(detector and options.get("hotkey"))))
+        except (RuntimeError, OSError):
+            shortcut_failed = True
+            pressed = stack.enter_context(shortcut(False))
         errors = stack.enter_context(TemporaryFile())
         args = [
             *FFMPEG,
@@ -100,15 +111,28 @@ def record(store, source, controls, width, fps, max_seconds, device=None):
                     while count < index:
                         proc.stdin.write(previous if previous is not None else current)
                         count += 1
+                        repeated += 1
                     proc.stdin.write(current)
                     previous = current
                     count += 1
+                    if detector:
+                        if pressed() or controls.mark.is_set():
+                            controls.mark.clear()
+                            detector.mark(index / fps)
+                        if index / fps + 1e-7 >= detector.due:
+                            detector.sample(
+                                index / fps, rgb, track.take_peak() if track else frame.audio
+                            )
                     if track and track.count - audio_pos >= track.rate:
                         end = track.count
                         writer.writeframesraw(track.samples(audio_pos, end))
                         audio_pos = end
                     if count == 1 or count % max(1, fps // 4) == 0:
-                        controls.report(count / fps, 0, 0)
+                        controls.report(
+                            count / fps,
+                            detector.samples if detector else 0,
+                            len(detector.marks) if detector else 0,
+                        )
             except KeyboardInterrupt:
                 pass
             if track:
@@ -155,7 +179,19 @@ def record(store, source, controls, width, fps, max_seconds, device=None):
         sound.unlink()
     result = add_media(store, video, "Recording", fps=fps)
     store.exported(store.session, video)
+    if detector:
+        result.update(
+            suggestions=select(
+                [(detector, video.resolve(), count / fps)],
+                options["moment_length"],
+                options["moment_count"],
+            ),
+            samples=detector.samples,
+            manual_marks=len(detector.marks),
+        )
     return result | {
+        "shortcut_failed": shortcut_failed,
+        "repeated_frames": repeated,
         "encoder": codec,
         "captured_seconds": count / fps,
         "audio_warnings": track.overflows if track else 0,

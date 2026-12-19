@@ -28,6 +28,7 @@ from .. import cli
 from ..capture.windows import DXCam
 from ..controls import Controls
 from ..games import GAMES
+from ..highlights import COUNTS, LENGTHS, LEVELS, scan
 from ..recording import add_media, record
 from ..storage import Store
 from ..styles import STYLES
@@ -74,6 +75,7 @@ class Window(QMainWindow):
         self.timer.timeout.connect(self.poll)
         self.busy = ""
         self.locked = []
+        self.last_game_session = None
         self.setWindowTitle("Game Clip Master")
         self.setWindowIcon(icon("brand", size=40))
         self.setMinimumSize(984, 630)
@@ -315,6 +317,16 @@ class Window(QMainWindow):
         head.addStretch()
         self.option(manual, "Quality", "manual_quality", QUALITY.keys())
         self.option(manual, "Time limit", "minutes", {m: f"{m} minutes" for m in LIMITS})
+        self.auto_moments = check(
+            manual,
+            "Select highlights when I stop",
+            self.values["auto_moments"],
+            lambda v: self.update_pref("auto_moments", v),
+        )
+        self.auto_moments.setToolTip(
+            "Keep the full video and open an editable selection of action, audio bursts and marks. Tune in Settings."
+        )
+        self.locked.append(self.auto_moments)
         manual.addStretch()
         bar = row(manual)
         self.elapsed = text(bar, "00:00:00", "clock")
@@ -533,6 +545,35 @@ class Window(QMainWindow):
 
             self.updates = UpdateCard(self, layout, root)
         card = panel(layout)
+        text(card, "Recording and automatic highlights", "headline")
+        self.option(
+            card,
+            "Recording encoder",
+            "capture_encoder",
+            {
+                "auto": "Auto",
+                "h264_nvenc": "NVIDIA NVENC",
+                "h264_qsv": "Intel Quick Sync",
+                "h264_amf": "AMD AMF",
+                "libx264": "CPU · x264",
+            },
+        )
+        text(
+            card,
+            "Auto tests hardware encoders first. If a selected encoder is unavailable the recorder falls back to the CPU. OBS uses its own settings.",
+            "small",
+            True,
+        )
+        self.option(card, "Activity sensitivity", "sensitivity", list(LEVELS))
+        self.option(card, "Seconds per moment", "moment_length", LENGTHS)
+        self.option(card, "Target moments", "moment_count", COUNTS)
+        text(
+            card,
+            "Manual recording, Auto highlights imports and selected OBS replays use motion and sound. Your marks take priority. The original stays intact.",
+            "sub",
+            True,
+        )
+        card = panel(layout)
         text(card, "Detection", "headline")
         self.option(card, "Game event detector", "detector", DETECTORS.keys())
         self.option(card, "AI inference device", "device", ["cpu", "cuda"])
@@ -545,7 +586,7 @@ class Window(QMainWindow):
         )
         check(
             card,
-            "Ctrl+Alt+F8 saves a moment in auto capture or replay",
+            "Ctrl+Alt+F8 marks highlights in auto capture, replay and manual highlight mode",
             self.values["hotkey"],
             lambda v: self.update_pref("hotkey", v),
         )
@@ -771,6 +812,7 @@ class Window(QMainWindow):
             form,
             {
                 "full": "Edit full recording",
+                "auto": "Auto highlights · build a timeline",
                 "rank": "Find highlights · activity or AI search",
                 "motion": "Look for motion",
                 **{k: g.name for k, g in GAMES.items()},
@@ -806,9 +848,10 @@ class Window(QMainWindow):
         data = self.values
 
         def work():
-            if mode == "full":
+            if mode in ("full", "auto"):
+                draft = scan([path], data, self.controls, marks) if mode == "auto" else {}
                 with Store(data["folder"]) as store:
-                    return add_media(store, path, "Imported")
+                    return add_media(store, path, "Imported") | draft
             if mode == "motion":
                 args = cli.parser().parse_args(
                     ["scan-file", "--home", data["folder"], "--", str(path)]
@@ -818,13 +861,26 @@ class Window(QMainWindow):
                 return cli.execute(args, self.controls)
             return scan_game(self.pref.home, data, mode, path, self.controls, marks)
 
-        self.run("Import", work, self.ready)
+        self.run("Search" if mode == "auto" else "Import", work, self.ready)
+
+    def apply_moments(self, result):
+        clips = result["suggestions"]
+        if clips:
+            self.library.timeline.replace_sequence(0, clips)
+            self.library.rebuild(0)
+            message = f"{len(clips)} moment{'s' if len(clips) != 1 else ''} selected. Review the timeline. Ctrl+Z restores the full footage."
+        else:
+            message = "No bursts detected. Full footage ready. Try AI reel or adjust sensitivity in Settings."
+        if result.get("shortcut_failed"):
+            message += " Ctrl+Alt+F8 was unavailable."
+        self.status.setText(message)
 
     def ready(self, result):
         if result.get("edl"):
             count = result["events"]
             self.status.setText(f"{count} clip{'s' if count != 1 else ''} ready for review")
-            self.library.load(result["edl"])
+            if self.library.load(result["edl"]) and "suggestions" in result:
+                self.apply_moments(result)
         else:
             self.status.setText(
                 "No matching event. Try a manual mark, different text cues or the full recording."
@@ -847,16 +903,24 @@ class Window(QMainWindow):
             "Watch enabled games until you stop or close the app? Only the focused game window will be recorded. Switching away finishes the current session."
         ):
             values = self.values
+            self.last_game_session = None
+
+            def review(message):
+                if self.last_game_session:
+                    self.ready(self.last_game_session)
+                else:
+                    self.status.setText(message)
+
             self.run(
                 "Auto",
                 lambda: watch(
                     self.pref.home, values, self.controls, lambda k, v: self.messages.put((k, v))
                 ),
-                self.status.setText,
+                review,
             )
 
     def mark_replay(self):
-        if self.busy in ("Auto", "Replay") and not self.controls.stop.is_set():
+        if self.busy in ("Auto", "Replay", "Manual") and not self.controls.stop.is_set():
             self.controls.mark.set()
             self.status.setText("Moment marked")
 
@@ -943,8 +1007,12 @@ class Window(QMainWindow):
             self.stop()
             return
         data = self.values
+        after = ""
+        if data["auto_moments"]:
+            after = f" Keep the full video and open up to {data['moment_count']} automatic highlights of {data['moment_length']} seconds each. Mark important plays with Mark moment"
+            after += " or Ctrl+Alt+F8." if data["hotkey"] else "."
         if not self.confirm(
-            f"Record the entire screen on monitor {data['monitor']} for up to {data['minutes']} minutes? Close private windows first."
+            f"Record the entire screen on monitor {data['monitor']} for up to {data['minutes']} minutes? Close private windows first.{after}"
         ):
             return
         width, fps = QUALITY[data["manual_quality"]]
@@ -959,6 +1027,7 @@ class Window(QMainWindow):
                     fps,
                     data["minutes"] * 60,
                     data["input_id"],
+                    preferences=data,
                 )
 
         self.run("Manual", work, self.ready)
@@ -989,7 +1058,10 @@ class Window(QMainWindow):
         self.arm.setEnabled(self.busy in ("", "Auto"))
         self.arm.setText(" Disable auto capture" if self.busy == "Auto" else " Enable auto capture")
         self.record.setText(" Stop" if self.busy == "Manual" else " Record")
-        self.save_replay.setVisible(self.busy == "Replay")
+        self.save_replay.setText("Mark moment" if self.busy == "Manual" else "Save moment")
+        self.save_replay.setVisible(
+            self.busy == "Replay" or (self.busy == "Manual" and self.values["auto_moments"])
+        )
         self.save_replay.setEnabled(True)
         self.finish_button.setVisible(
             self.busy
@@ -1053,6 +1125,16 @@ class Window(QMainWindow):
                     continue
                 if self.busy == "Manual":
                     self.elapsed.setText(clock(seconds))
+                    if not self.controls.stop.is_set():
+                        self.status.setText(
+                            f"Recording   ·   {clock(seconds)}"
+                            + (
+                                f"   ·   {events} marked   ·   Auto highlights on"
+                                if self.values["auto_moments"]
+                                else ""
+                            )
+                        )
+                    continue
                 if self.busy == "Replay":
                     if not self.controls.stop.is_set():
                         hint = "Ctrl+Alt+F8" if self.values["hotkey"] else "Shortcut off"
@@ -1073,6 +1155,7 @@ class Window(QMainWindow):
                 self.status.setText(value)
             elif key == "saved":
                 if value["events"]:
+                    self.last_game_session = value
                     self.status.setText(f"Saved {value['events']} clips")
                     if self.values["notify"]:
                         self.tray.showMessage("Game Clip Master", self.status.text())

@@ -6,7 +6,7 @@ import re
 
 from packaging.specifiers import SpecifierSet
 
-from .buffer.encoder import NVENC, encoders, negotiate
+from .buffer.encoder import H264, NVENC, encoders, negotiate
 from .drivers import driver_support, intel_npu_driver
 from .media import run
 
@@ -90,7 +90,7 @@ def ffmpeg():
 
 def encoder_trials():
     result = {}
-    for name in (*NVENC, "libx264"):
+    for name in (*NVENC, *H264[1:]):
         try:
             selected, _ = negotiate(name, 1920, 1080, 30)
             result[name] = {"passed": selected == name, "selected": selected}
