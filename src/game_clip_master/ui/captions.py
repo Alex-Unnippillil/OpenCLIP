@@ -99,6 +99,8 @@ class Captions(QDialog):
         self.labels.setToolTip("Add a short title to each labeled cut without a visible caption")
         self.speech = button(heading, "Transcribe", self.transcribe, "compact", "bolt")
         self.speech.setToolTip("Recognize English audio locally with Whisper")
+        self.wording = button(heading, "AI review", self.review_wording, "compact")
+        self.wording.setToolTip("Shorten, punctuate or translate visible lines with a local model")
         find = row(form, 7)
         self.search = QLineEdit()
         self.search.setClearButtonEnabled(True)
@@ -159,7 +161,7 @@ class Captions(QDialog):
         for widget in (self.srt, self.ass):
             widget.setEnabled(bool(all_lines))
         self.reel.setEnabled(bool(query) and active)
-        for widget in (self.remove, self.update_line, self.seek):
+        for widget in (self.remove, self.update_line, self.seek, self.wording):
             widget.setEnabled(active)
         position = self.position / 1000 - self.clips[self.selected]["start"]
         self.summary.setText(
@@ -191,6 +193,21 @@ class Captions(QDialog):
             self.rebuild()
             self.note.setText(
                 f"Whisper drafted {dialog.count} lines. Check the wording and timestamps, then apply captions to keep them."
+            )
+        dialog.deleteLater()
+
+    def review_wording(self):
+        from .wording import WordingDialog
+
+        if not self.cues:
+            return
+        dialog = WordingDialog(self)
+        if dialog.exec():
+            self.clips = dialog.clips
+            self.search.clear()
+            self.rebuild()
+            self.note.setText(
+                "Drafts updated. Choose Apply captions to keep the edits or Cancel to discard them."
             )
         dialog.deleteLater()
 

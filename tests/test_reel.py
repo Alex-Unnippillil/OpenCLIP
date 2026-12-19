@@ -191,3 +191,20 @@ def test_reel_dialog_recovers_from_missing_model_and_only_commits_on_apply(
     finally:
         w.close()
         app.processEvents()
+
+
+def test_exact_goal_precedes_model_scores_without_seeing_private_captions():
+    clips = cuts("local.mp4")
+    picks = [
+        reel.Pick(i, c["start"], c["end"], c["moment"], c["label"], 0.3, True, b"")
+        for i, c in enumerate(clips)
+    ]
+    assert reel.matches(clips, picks, 3, "goal") == set()
+    assert reel.matches(clips, picks, 3, "hidden", True) == set()
+    assert reel.matches(clips, picks, 3, "time", True) == set()
+    assert reel.matches(clips, picks, 3, "OVERTIME") == {1}
+    exact = reel.matches(clips, picks, 3, "GoAl!", True)
+    assert exact == {1}
+    order = reel.choose(clips, picks, 3, 15, [reel.BEST, 0], strongest=True, preferred=exact)
+    assert list(order) == [1, 0]
+    assert list(reel.choose(clips, picks, 3, 15, include={0}, preferred=exact)) == [0]

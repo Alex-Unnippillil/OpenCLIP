@@ -16,7 +16,7 @@
 1. Use **Capture → OBS Replay → Edit selected** or open **Try demo**. Trim any footage you want to exclude and click **Apply** before opening **Editor → AI reel**.
 2. Set a total limit of 15, 30 or 60 seconds and up to 3, 5 or 10 seconds per moment. **Auto pick** uses existing markers, movement and audio changes. No model is required.
 3. To rank by a goal, select an installed Ollama model or choose a trusted GGUF with llama.cpp. On the demo, try **Night flight** with three seconds per moment. **Rank** uses event labels, activity measurements and your goal. Check **Use captions** to include up to 100 characters of visible speech per candidate, or **Vision · use frames** for a compatible local Ollama vision model. The app sends no filenames or raw audio. **GPU layers** needs a GPU-enabled llama.cpp build. See [local model setup](#titles-and-descriptions).
-4. Inspect the thumbnails and check the moments to keep. The AI names one top pick and rates the others from 0 to 9. Auto pick skips zeros and overlapping footage. The final order follows the edit unless you select **Strongest first**. Changing the length limits or running Rank resets your selection. If inference fails you can still select moments by hand.
+4. Inspect the thumbnails and check the moments to keep. The AI names one top pick and rates the others from 0 to 9. **Auto pick** prioritizes exact phrases from your goal in event labels or enabled captions, even when a small model misses them. These are marked **Match** and also work without a model. Other zero scores and overlapping footage are skipped. The final order follows the edit unless you select **Strongest first**. Changing the length limits or running Rank resets your selection. If inference fails you can still select moments by hand.
 5. **Apply reel** replaces the sequence in one undoable step. **Ctrl+P** previews it. Review the mix, especially any separately timed narration. **Ctrl+Z** restores the previous timeline. Open [AI finish](#finish-highlights) to prepare a cover, transitions and share text.
 
 ![The local model picks Night flight from three original demo shots](screens/reel.png)
@@ -53,6 +53,16 @@ In the demo, select **Editor → Captions → Use event labels**. The editor add
 - **Apply captions** saves the changes as one undoable edit. The text follows its cut through trims, splits, reordering and draft recovery. Shortening a cut hides out-of-range text. Extending it can reveal the text again.
 - **Save SRT** writes plain subtitles with millisecond times. **Save ASS** writes styled subtitles with centisecond times. Both use the current sequence order and trim. Choose a fresh filename. The files remain separate even if you cancel the dialog.
 - MP4 exports include a selectable text track when captions are present. Turn it off under **MP4 settings** to omit text from the video. Players choose the appearance and whether to display the track. Some sharing services discard it. Review text before sharing and keep drafts private.
+
+### AI caption review
+
+![A local model condensing the demo commentary with the original text alongside each editable suggestion](screens/wording.png)
+
+1. In **Captions**, add event labels, type lines or transcribe speech. Select the first line to review. Use the search box first to focus on matching lines.
+2. Open **AI review** and choose an installed [local model](#titles-and-descriptions). Choose **Shorten**, **Punctuate** or **Translate**. Translation needs a target language such as French and a model that understands both languages.
+3. Uncheck any lines you want to exclude. **Suggest for checked lines** sends the original text of the checked lines on this page and the task to the local model. Each page holds up to six lines. The model receives no source paths, timestamps, video or audio. New suggestions replace the checked drafts on this page.
+4. Compare each draft against the original. Edit mistakes directly or uncheck a row to keep the original. Small models can miss idioms, change meaning or return unchanged text. **Previous** and **Next** retain drafts while the review stays open.
+5. Choose **Use checked drafts** to return to Captions. Review the timing or save a separate SRT. Choose **Apply captions** to commit the changes as one undoable edit. The editor keeps each cue's original time range.
 
 ### Transcribe and cut to matches
 
@@ -217,6 +227,17 @@ Cut, Dip to black, Teal fade and Defocus operate on the adjacent frames of each 
 Choose **Editor → Titles** and add brief context. Select **Models** to list local Ollama models without sending video or prompts. The app remembers the last successful title model independently from the AI director. Choose **Recap**, **Shorts** or **Commentary**. **Generate** drafts text from labels still inside the cuts, duration and your context. You can opt into visible captions or send up to three stills to a local vision model on loopback. The app excludes file paths from the prompt. Check your model service's own network settings. For in-process inference, install the optional `titles` extra in a source environment, select **llama.cpp** and choose a trusted instruct GGUF file. Neither option downloads a model.
 
 **Swap draft** compares the current text with the previous version, including manual edits. **Use event labels** builds a simple outline without inference. Review facts and any private details, edit the result, then **Copy text** or **Apply to MP4**. The title and description stay in the editable project and are embedded in the next MP4 as metadata. They are not burned onto the picture. Clear both fields and apply to remove them on future exports.
+
+### Verify the local editing chain
+
+From a source environment with desktop dependencies, FFmpeg and your chosen backend installed, run one of these checks. Use an existing local model. No weights are bundled.
+
+```powershell
+python tests/local_edit_smoke.py --gguf "C:\Models\instruct.gguf"
+python tests/local_edit_smoke.py --ollama "your-installed-model"
+```
+
+The check creates a temporary synthetic flight scene, runs AI reel, caption shortening and AI finish, then exports a vertical package. It checks frame count, audio, full decoding, package contents, original file integrity and cue timing. It prints the chosen event, text and output duration so you can assess the suggestions. All test media is temporary.
 
 ## Track a subject
 

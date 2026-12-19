@@ -41,6 +41,7 @@ Double-click **Game-Clip-Master.cmd** or run `.\.venv-gcm\Scripts\gcm.exe deskto
 | Use timestamps from a recording | **Import video** accepts [Legion-style JSON](docs/editor.md#bring-in-legion-events) |
 | Direct an anime sequence | **Editor → AI director** offers editable shots, optional local Ollama suggestions and [Wan VACE generation](docs/editor.md#local-generation-setup) |
 | Recover an edit | **Editor → Drafts** |
+| Shorten, punctuate or translate captions locally | [Captions → AI review](docs/editor.md#ai-caption-review) |
 | Edit timed text and save SRT, ASS or selectable MP4 subtitles | [Editor → Captions](docs/editor.md#captions) |
 | Export H.264, HEVC or AV1 with NVIDIA, Intel, AMD or CPU encoding | [MP4 settings](docs/editor.md#export-settings) next to **Export MP4** |
 | Mix game, mic, music and narration | [Editor → Audio](docs/editor.md#audio-mixer) |

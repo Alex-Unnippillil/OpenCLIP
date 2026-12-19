@@ -3,6 +3,7 @@
 import base64
 import io
 import json
+import re
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
@@ -177,13 +178,36 @@ def rate(
     return [BEST if key == result["best"] else int(result[key]) for key in facts]
 
 
-def choose(clips, picks, seconds, budget, ratings=None, include=None, strongest=False):
+def matches(clips, picks, seconds, goal, transcript=False):
+    """Exact phrases in visible evidence take precedence over inferred relevance."""
+
+    def words(value):
+        return " " + " ".join(re.findall(r"\w+", value.casefold())) + " "
+
+    target = words(goal)
+    if not target.strip():
+        return set()
+    found = set()
+    for index, pick in enumerate(picks):
+        if target in words(pick.label):
+            found.add(index)
+        elif transcript:
+            clip = trim(clips[pick.cut], pick, seconds)
+            if target in words(" ".join(c.text for c in sequence([clip]))):
+                found.add(index)
+    return found
+
+
+def choose(
+    clips, picks, seconds, budget, ratings=None, include=None, strongest=False, preferred=()
+):
     """Fit whole moments into the time limit, avoiding duplicate source intervals."""
     if seconds not in (3, 5, 10) or budget not in (15, 30, 60):
         raise ValueError("Choose an available reel length and pace.")
     order = sorted(
         range(len(picks)),
         key=lambda i: (
+            i in preferred,
             ratings[i] if ratings is not None else 0,
             picks[i].marked,
             picks[i].activity,
@@ -195,7 +219,7 @@ def choose(clips, picks, seconds, budget, ratings=None, include=None, strongest=
     for i in order:
         if include is not None and i not in include:
             continue
-        if include is None and ratings is not None and ratings[i] == 0:
+        if include is None and ratings is not None and ratings[i] == 0 and i not in preferred:
             continue
         p = picks[i]
         clip = trim(clips[p.cut], p, seconds)

@@ -19,6 +19,7 @@ class ReelDialog(QDialog):
         self.clips = editor.timeline.clips.copy()
         self.picks = []
         self.ratings = None
+        self.preferred = set()
         self.controls = Controls()
         self.gguf = None
         self.timer = QTimer(self, interval=90)
@@ -88,6 +89,9 @@ class ReelDialog(QDialog):
         self.context = QLineEdit()
         self.context.setPlaceholderText("Prefer… e.g. team saves in overtime")
         self.context.setMaxLength(150)
+        self.context.setToolTip(
+            "Auto pick prioritizes exact phrases in labels or enabled captions. Rank also asks your local model."
+        )
         right.addWidget(self.context)
         bar = row(right)
         self.speech = check(bar, "Use captions", False)
@@ -182,7 +186,7 @@ class ReelDialog(QDialog):
             else:
                 self.ratings = result
                 self.note.setText(
-                    "Auto pick keeps the AI pick and skips other moments rated zero. Check or uncheck any moment to change the reel."
+                    "Auto pick prioritizes exact phrases, then model choices. Check or uncheck any moment to change the reel."
                 )
         except Exception as exc:
             self.note.setText(str(exc)[:175])
@@ -213,9 +217,17 @@ class ReelDialog(QDialog):
             self.ratings,
             include,
             self.strongest.isChecked(),
+            preferred=self.preferred,
         )
 
     def populate(self):
+        self.preferred = reel.matches(
+            self.clips,
+            self.picks,
+            self.seconds.currentData(),
+            self.context.text(),
+            self.speech.isChecked(),
+        )
         selected = self.selection()
         self.moments.blockSignals(True)
         self.moments.clear()
@@ -226,6 +238,8 @@ class ReelDialog(QDialog):
             rating = f"   ·   AI {self.ratings[i]}/9" if self.ratings is not None else ""
             if self.ratings is not None and self.ratings[i] == reel.BEST:
                 rating = "   ·   AI pick"
+            if i in self.preferred:
+                rating += "   ·   Match"
             label = " ".join(pick.label.split())[:25]
             item = QListWidgetItem(
                 QIcon(pixmap),
