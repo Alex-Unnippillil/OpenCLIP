@@ -142,7 +142,19 @@ def test_customize_reset_and_small_editor(desktop, tmp_path, sample):
     QTest.qWait(100)
     assert not w.style_panel.isVisible() and w.stats.isVisible()
     assert w.nav["Editor"].text() == "" and w.nav["Editor"].accessibleName() == "Editor"
-    assert w.views["Editor"].horizontalScrollBar().maximum() == 0
+    page = w.views["Editor"]
+    layout = page.widget().layout()
+    assert page.horizontalScrollBar().maximum() == 0, (
+        page.viewport().size(),
+        page.widget().minimumSizeHint(),
+        [layout.itemAt(i).minimumSize() for i in range(layout.count())],
+    )
+    from PySide6.QtWidgets import QBoxLayout
+
+    assert all(
+        group.direction() == QBoxLayout.Direction.TopToBottom
+        for group in (lib.toolbar, lib.tool_groups, lib.export_row)
+    )
     assert lib.list.item(0).icon().isNull()
     assert lib.transport.scrub.accent == "#ffd078"
     restored = Preferences(tmp_path / "library")

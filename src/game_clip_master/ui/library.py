@@ -446,21 +446,27 @@ class Library:
 
     def fit_editor(self, width):
         direction = QBoxLayout.Direction
-        for group in (
-            self.tool_groups,
-            self.toolbar,
-            self.columns,
-            self.export_options,
-            self.export_row,
+        # Qt on Windows can still report the old font's minimum widths during
+        # a stylesheet change. Reserve room per row until native metrics settle.
+        scale = self.app.values["text_size"] / 13
+        width = min(width, self.app.width() - self.app.strip.width() - 77)
+        for group, minimum in (
+            (self.tool_groups, 850),
+            (self.toolbar, 1190),
+            (self.columns, 655),
+            (self.export_options, 560),
+            (self.export_row, 1030),
         ):
             group.invalidate()
             required = sum(group.itemAt(i).minimumSize().width() for i in range(group.count()))
             reserve = 0 if group is self.columns else 30
-            wrap = required + group.spacing() + reserve > width
-            # A hidden Qt page can report compact measurements before Windows polishes its controls.
-            if group is self.tool_groups and width < 850:
-                wrap = True
+            wrap = max(minimum * scale, required + group.spacing() + reserve) > width
             group.setDirection(direction.TopToBottom if wrap else direction.LeftToRight)
+        # Propagate nested direction changes to the scroll area immediately.
+        content = self.app.views["Editor"].widget()
+        content.layout().invalidate()
+        content.layout().activate()
+        content.updateGeometry()
         self.show_timeline()
         self.transport.resize_frame()
 

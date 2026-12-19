@@ -107,6 +107,8 @@ def apply_workspace(app, initialize=False):
         app.show_stats()
     else:
         app.stats_timer.stop()
+    app.centralWidget().layout().activate()
+    app.reflow()
     QTimer.singleShot(0, app.reflow)
 
 
