@@ -5,7 +5,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QPainter
-from PySide6.QtWidgets import QApplication, QSlider, QWidget
+from PySide6.QtWidgets import QApplication, QSizePolicy, QSlider, QWidget
 
 from ..editor.captions import sequence
 from .widgets import box, button, row, text
@@ -31,8 +31,12 @@ class SequenceMap(QWidget):
         layout = box(self.panel, gap=2)
         bar = row(layout, 5)
         text(bar, "Timeline", "strong")
-        self.help = text(bar, self.default_hint, "small")
-        bar.addStretch()
+        # Windows fallback fonts can give this hint an oversized minimum.
+        # Let it wrap inside its share of the bar, including while dragging.
+        self.help = text(bar, self.default_hint, "small", True)
+        self.help.setToolTip(self.default_hint)
+        self.help.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        bar.setStretchFactor(self.help, 2)
         self.pan = QSlider(Qt.Orientation.Horizontal)
         self.pan.setAccessibleName("Visible timeline range")
         self.pan.setToolTip("Pan across the sequence")
@@ -51,7 +55,8 @@ class SequenceMap(QWidget):
         ):
             b.setToolTip(title)
             b.setAccessibleName(title)
-            b.setStyleSheet("padding:3px 9px;")
+            b.setStyleSheet("padding:3px 4px;")
+            b.setFixedWidth(54 if b is self.fit else 34)
         layout.addWidget(self)
         self.panel.hide()
 

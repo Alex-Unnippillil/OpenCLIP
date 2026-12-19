@@ -142,6 +142,9 @@ def test_customize_reset_and_small_editor(desktop, tmp_path, sample):
     QTest.qWait(100)
     assert not w.style_panel.isVisible() and w.stats.isVisible()
     assert w.nav["Editor"].text() == "" and w.nav["Editor"].accessibleName() == "Editor"
+    lib.sequence.help.setText("Drag an edge to trim. " * 12)
+    lib.sequence.magnify(2)
+    QTest.qWait(50)
     page = w.views["Editor"]
     layout = page.widget().layout()
     assert page.horizontalScrollBar().maximum() == 0, (
