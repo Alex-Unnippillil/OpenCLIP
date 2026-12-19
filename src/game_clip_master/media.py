@@ -44,7 +44,9 @@ class Media:
 
 
 def run(args, timeout=600):
-    result = subprocess.run(args, capture_output=True, timeout=timeout, text=True, errors="replace")
+    result = subprocess.run(
+        args, capture_output=True, timeout=timeout, encoding="utf-8", errors="replace"
+    )
     if result.returncode:
         raise RuntimeError(result.stderr.strip()[-2000:] or f"{args[0]} failed")
     return result.stdout

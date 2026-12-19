@@ -544,6 +544,9 @@ class Library:
             if dialog.exec():
                 self.rebuild(self.list.currentRow(), self.transport.scrub.value())
                 self.app.status.setText("Edit applied. Preview with Ctrl+P or undo with Ctrl+Z.")
+                if dialog.package:
+                    folder, cover = dialog.package
+                    self.export(folder, cover=cover)
             dialog.deleteLater()
 
     def titles(self):
@@ -968,7 +971,9 @@ class Library:
 
         self.app.run("Preview", lambda: build_preview(plan, self.app.controls), show)
 
-    def export(self, path=None):
+    def export(self, path=None, *, cover=None):
+        from ..editor.package import VIDEO_NAME, export_package
+
         if not self.ready_to_render():
             return
         if not path:
@@ -987,16 +992,20 @@ class Library:
             self.write(plan)
             size, style, home = self.side.currentData(), self.style.currentText(), self.folder
 
+            video = Path(path) / VIDEO_NAME if cover is not None else path
+
             def work():
                 encoders = []
-                project = render(
-                    plan, path, size, style, controls=self.app.controls, on_encoder=encoders.append
-                )
+                options = dict(controls=self.app.controls, on_encoder=encoders.append)
+                if cover is not None:
+                    project = export_package(plan, path, cover, **options)
+                else:
+                    project = render(plan, path, size, style, **options)
                 with Store(home) as store:
-                    store.exported(project, path)
+                    store.exported(project, str(video))
                 return f"Exported with {encoders[0]}   ·   {path}"
 
-            self.app.run("Export", work, lambda message: self.exported(path, message))
+            self.app.run("Export", work, lambda message: self.exported(str(video), message))
         except (ValueError, OSError) as exc:
             self.app.status.setText(str(exc))
 

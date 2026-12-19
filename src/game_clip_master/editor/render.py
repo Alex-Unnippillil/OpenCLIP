@@ -191,6 +191,14 @@ def render(
                 "default",
             ]
         mp4_options = [
+            # Share only metadata explicitly set in the editor. A direct cut
+            # otherwise inherits the source title, device details and chapters.
+            "-map_metadata",
+            "-1",
+            "-map_metadata:s",
+            "-1",
+            "-map_chapters",
+            "-1",
             "-video_track_timescale",
             str(fps),
             *(["-tag:v", "hvc1"] if codec == "hevc" else []),

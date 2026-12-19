@@ -1,6 +1,8 @@
 """One optional local inference pass, followed by editable decisions."""
 
+from pathlib import Path
 from threading import Event
+from uuid import uuid4
 
 from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtGui import QIcon, QImage, QPixmap
@@ -29,6 +31,7 @@ class FinishDialog(QDialog):
         plan = editor.timeline.plan
         self.clips = plan["clips"].copy()
         self.options = []
+        self.package = None
         self.selected = 0
         self.buttons = []
         self.joins = [c.get("transition", "cut") for c in self.clips]
@@ -133,10 +136,20 @@ class FinishDialog(QDialog):
             True,
         )
         bar = row(form)
-        text(bar, "After applying, preview with Ctrl+P.", "sub", True)
-        bar.addStretch()
+        hint = text(
+            bar,
+            "Package includes MP4, cover, available post text and enabled captions.",
+            "sub",
+            True,
+        )
+        bar.setStretchFactor(hint, 1)
         button(bar, "Cancel", self.reject, "compact")
-        self.apply = button(bar, "Apply edit", self.confirm, "primary")
+        self.apply = button(bar, "Apply edit", self.confirm, "compact")
+        self.bundle = button(bar, "Apply + export package", self.pack, "primary", "share")
+        self.bundle.setEnabled(False)
+        self.bundle.setToolTip(
+            "Choose a parent folder. Save to a new subfolder. Nothing is uploaded."
+        )
         self.inputs = right.parentWidget()
         self.phase = "frames"
         self.job = editor.workers.submit(
@@ -237,6 +250,7 @@ class FinishDialog(QDialog):
         self.inputs.setEnabled(False)
         self.headline.setEnabled(False)
         self.apply.setEnabled(False)
+        self.bundle.setEnabled(False)
         self.save_image.setEnabled(False)
         self.note.setText("Drafting locally… Cancel closes the review and discards suggestions.")
         self.job = self.editor.workers.submit(
@@ -309,8 +323,19 @@ class FinishDialog(QDialog):
                 self.frames.setChecked(False)
                 self.frames.setEnabled(False)
         self.save_image.setEnabled(bool(self.options))
+        self.bundle.setEnabled(bool(self.options))
 
-    def confirm(self):
+    def pack(self):
+        if not self.bundle.isEnabled():
+            return
+        directory = QFileDialog.getExistingDirectory(
+            self, "Save a new highlight package inside…", str(self.editor.folder)
+        )
+        if not directory:
+            return
+        self.confirm((Path(directory) / f"Highlights-{uuid4().hex[:10]}", self.image()))
+
+    def confirm(self, package=None):
         if not self.apply.isEnabled():
             return
         try:
@@ -323,4 +348,5 @@ class FinishDialog(QDialog):
         except ValueError as exc:
             self.note.setText(str(exc)[:165])
             return
+        self.package = package
         self.accept()

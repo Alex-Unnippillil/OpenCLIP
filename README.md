@@ -32,6 +32,7 @@ Double-click **Game-Clip-Master.cmd** or run `.\.venv-gcm\Scripts\gcm.exe deskto
 | Keep just the last play using OBS hardware encoding | [Capture → OBS Replay](docs/obs.md) |
 | Save moments with motion or a local scene prompt | [Capture → Instant replay](#instant-replay-in-the-desktop) |
 | Cut several replays into one short video | [Editor → AI reel](docs/editor.md#build-a-highlight-reel) |
+| Export the MP4, cover and optional text and subtitles in one folder | [AI finish → Apply + export package](docs/editor.md#finish-highlights) |
 | Choose a thumbnail and edit transitions | [Editor → AI finish](docs/editor.md#finish-highlights) |
 | Draft a title and description | [Editor → Titles](docs/editor.md#titles-and-descriptions) |
 | Make a montage without downloads | **Import video → Find highlights → Motion + audio** |
