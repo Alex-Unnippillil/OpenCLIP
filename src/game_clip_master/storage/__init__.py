@@ -107,7 +107,9 @@ class Store:
                 path=path,
                 duration=end - start,
                 event=event,
-                moment=moment,
+                moment=round(moment - start, 8)
+                if Path(path).parent == self.root / "sessions" / sid
+                else moment,
                 latest=latest,
                 offset=0 if Path(path).parent == self.root / "sessions" / sid else start,
                 edl=self.root / "sessions" / sid / "highlights.edl.json",
@@ -124,8 +126,9 @@ class Store:
                 key = entry["event"]
             if key in unique:
                 prior = unique[key]
-                if entry["label"] not in prior["label"].split(" + "):
-                    prior["label"] = entry["label"] + " + " + prior["label"]
+                prior["label"] = " + ".join(
+                    dict.fromkeys([entry["label"], *prior["label"].split(" + ")])
+                )[:200]
                 prior["event"] = entry["event"]
             else:
                 unique[key] = entry

@@ -54,7 +54,12 @@ def test_fast_overlaps_keep_both_marks_and_copy_video(tmp_path, monkeypatch):
     video = probe(points[0]["path"])
     assert video.audio and video.duration == pytest.approx(3.9, abs=0.06)
     with Store(tmp_path) as store:
-        assert len(store.library()) == 1
+        (item,) = store.library()
+        pytest.importorskip("PySide6")
+        from game_clip_master.editor.timeline import Timeline
+        from game_clip_master.ui.library import Library
+
+        assert Library.match(Timeline(item["edl"]), item)["moment"] == 2.4
     assert not list(tmp_path.rglob("ring-*"))
 
 

@@ -248,6 +248,10 @@ class Window(QMainWindow):
         glyph(bar, "bolt", MINT, 16)
         self.state = text(bar, "STANDBY", "mint")
         bar.addStretch()
+        self.events_link = button(
+            bar, "Game events", lambda: self.show_page("Game events"), "compact"
+        )
+        self.demo_button = button(bar, "Try demo", self.demo, "compact")
         text(left, "Automatic highlights", "hero")
         self.summary = text(left, "", "sub", True)
         left.addSpacing(6)
@@ -256,8 +260,6 @@ class Window(QMainWindow):
         self.replay = button(bar, "Instant replay", self.start_replay)
         self.replay.setToolTip("Keep only marked moments on the selected monitor")
         self.locked.append(self.replay)
-        self.events_link = button(bar, "Game events", lambda: self.show_page("Game events"))
-        self.demo_button = button(bar, "Try demo", self.demo, "compact")
         self.demo_button.setToolTip(
             "Create an original 12-second sample with audio. No recording required."
         )

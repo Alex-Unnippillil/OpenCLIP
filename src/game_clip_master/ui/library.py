@@ -651,8 +651,15 @@ class Library:
                 c["source"] == item["path"]
                 and abs(c["start"] - item["offset"]) < 0.001
                 and abs(c["end"] - c["start"] - item["duration"]) < 0.01
-                and c.get("label", item["label"]) == item["label"]
-                and ("moment" not in c or c["moment"] == item.get("moment", c["moment"]))
+                and (
+                    # A replay is unique by file. Its edit may be anchored to
+                    # any of several triggers sharing this capture window.
+                    Path(c["source"]).parent == Path(item.get("edl", "")).parent
+                    or (
+                        c.get("label", item["label"]) == item["label"]
+                        and ("moment" not in c or c["moment"] == item.get("moment", c["moment"]))
+                    )
+                )
             ):
                 return c
         raise ValueError("Source clip no longer matches this edit list")
