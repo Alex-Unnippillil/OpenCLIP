@@ -28,6 +28,7 @@ Double-click **Game-Clip-Master.cmd** or run `.\.venv-gcm\Scripts\gcm.exe deskto
 
 | Goal | Where to start |
 | --- | --- |
+| Measure exporter performance on your hardware | [System → Test export speed](docs/performance.md) |
 | Keep just the last play using OBS hardware encoding | [Capture → OBS Replay](docs/obs.md) |
 | Save moments with motion or a local scene prompt | [Capture → Instant replay](#instant-replay-in-the-desktop) |
 | Choose a thumbnail and edit transitions | [Editor → AI finish](docs/editor.md#finish-highlights) |

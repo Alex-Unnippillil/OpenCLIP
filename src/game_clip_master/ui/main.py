@@ -670,6 +670,20 @@ class Window(QMainWindow):
             button(bar, title, run)
         button(bar, "Advanced tools", self.advanced)
         bar.addStretch()
+        card = panel(layout, pad=15, gap=9)
+        text(card, "Export performance", "headline")
+        text(
+            card,
+            "Compare the CPU and available GPUs on a four-second synthetic replay. This can briefly increase load. No screen or microphone capture.",
+            "small",
+            True,
+        )
+        bar = row(card)
+        self.speed_quality = choice(bar, list(QUALITY), "1080p · 60 fps")
+        self.speed_quality.setAccessibleName("Export test quality")
+        self.speed_button = button(bar, "Test export speed", self.measure_speed, "compact", "bolt")
+        self.locked.extend((self.speed_quality, self.speed_button))
+        bar.addStretch()
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
         self.log.setMinimumHeight(345)
@@ -677,6 +691,20 @@ class Window(QMainWindow):
             "Hardware and model reports appear here. Advanced tools open the classic interface for OpenVINO, DXCam, motion and audio scoring."
         )
         card.addWidget(self.log)
+
+    def measure_speed(self):
+        from ..benchmark import benchmark, describe
+
+        width, fps = QUALITY[self.speed_quality.currentData()]
+        self.log.setPlainText("Creating a local test clip with audio…")
+
+        def done(result):
+            self.log.setPlainText(describe(result))
+            self.status.setText("Speed test complete. Temporary media cleared.")
+
+        self.run(
+            "Benchmark", lambda: benchmark(self.controls, short_side=width * 9 // 16, fps=fps), done
+        )
 
     def advanced(self):
         subprocess.Popen(
@@ -971,6 +999,7 @@ class Window(QMainWindow):
                 "Auto",
                 "Import",
                 "Window check",
+                "Benchmark",
                 "Search",
                 "Export",
                 "Preview",
@@ -1001,6 +1030,20 @@ class Window(QMainWindow):
                 break
             if key == "progress":
                 seconds, total, events = value
+                if self.busy == "Benchmark":
+                    if not self.controls.stop.is_set():
+                        stage = (
+                            "Preparing source",
+                            "Copying replay",
+                            "NVIDIA NVENC",
+                            "Intel Quick Sync",
+                            "AMD AMF",
+                            "CPU",
+                        )[int(seconds)]
+                        self.status.setText(
+                            f"Testing export speed   ·   {stage}   ·   {int(seconds) + 1} of {int(total)}"
+                        )
+                    continue
                 if self.busy == "Demo":
                     self.status.setText(
                         f"Building sample video   ·   {round(100 * seconds / total)}%"
