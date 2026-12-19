@@ -209,7 +209,7 @@ def test_replay_remux_preserves_video_and_both_audio_tracks(tmp_path, sample):
     assert probe(output).audio_count == 2
 
     def checksum(path):
-        return run(
+        report = run(
             [
                 "ffmpeg",
                 "-v",
@@ -227,6 +227,12 @@ def test_replay_remux_preserves_video_and_both_audio_tracks(tmp_path, sample):
                 "-",
             ]
         )
+
+        # FFmpeg 9 also prints container time bases in comment headers.
+        # MKV and MP4 have different timescales even for identical packets.
+        rows = [line for line in report.splitlines() if line and not line.startswith("#")]
+        assert len(rows) == 3
+        return rows
 
     assert checksum(output) == checksum(recording)
     with pytest.raises(ValueError, match="new"):
