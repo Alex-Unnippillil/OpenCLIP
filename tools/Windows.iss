@@ -7,7 +7,7 @@
 [Setup]
 AppId=OpenCLIP-GameClipMaster-{#Build}
 AppName=Game Clip Master
-AppVersion=0.11.0 ({#Build})
+AppVersion=0.12.0 ({#Build})
 AppPublisher=Game Clip Master contributors
 AppPublisherURL=https://github.com/Alex-Unnippillil/OpenCLIP
 AppSupportURL=https://github.com/Alex-Unnippillil/OpenCLIP/issues

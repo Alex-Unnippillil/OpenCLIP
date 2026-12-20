@@ -38,6 +38,7 @@ from ..workbench import (
     LIMITS,
     QUALITY,
     Preferences,
+    auto_quality,
     check_window,
     replay_session,
     scan_game,
@@ -76,7 +77,7 @@ def clock(seconds):
 
 
 class Window(QMainWindow):
-    version = "0.11.0"
+    version = "0.12.0"
 
     def __init__(self, home, *, safe=False):
         super().__init__()
@@ -291,12 +292,24 @@ class Window(QMainWindow):
         ]
         self.target = games[0] if len(games) == 1 else f"{len(games)} enabled games"
         self.game_target.setText(self.target if games else "Select a game in Game events")
+        self.score_button.setVisible(self.values["games"]["league"]["enabled"])
+        self.score_button.setText(
+            "Disable League scores" if self.values["league_root"] else "Enable League scores"
+        )
+        self.score_button.setToolTip(
+            "Stop reading the local scoreboard. Keep visual detection."
+            if self.values["league_root"]
+            else "Download Riot’s public certificate once. Read your score locally during League matches. No login."
+        )
+        self.quality_label.setText(
+            "Replay quality" if self.values["auto_light"] else "Auto + replay"
+        )
         self.game_target.setToolTip(", ".join(games))
         if not self.busy:
             self.state.setText("READY")
             self.capture_title.setText("Capture highlights")
             self.summary.setText(
-                f"{self.target}    ·    {self.values['seconds']} sec clips"
+                f"{self.target}    ·    {auto_quality(self.values)}    ·    {self.values['seconds']} sec clips"
                 if games
                 else "Choose a game in Game events to start auto capture."
             )
@@ -323,7 +336,9 @@ class Window(QMainWindow):
 
     def option(self, layout, label, key, choices):
         bar = row(layout)
-        text(bar, label, "sub")
+        title = text(bar, label, "sub")
+        if key == "quality":
+            self.quality_label = title
         bar.addStretch()
         combo = choice(bar, choices, self.values[key], lambda value: self.update_pref(key, value))
         combo.setFixedWidth(166)
@@ -363,7 +378,9 @@ class Window(QMainWindow):
         self.local_panels = QWidget()
         layout.addWidget(self.local_panels)
         local = box(self.local_panels, gap=10)
-        bar = row(local, 8)
+        self.capture_tools = row(local, 16)
+        assist = row(self.capture_tools, 14)
+        bar = row(self.capture_tools, 8)
         self.minimize_capture = check(
             bar,
             "Minimize on start",
@@ -379,6 +396,27 @@ class Window(QMainWindow):
         self.demo_button = button(bar, "Try demo", self.demo, "compact")
         self.demo_button.setToolTip("Create a 12-second sample with audio without recording.")
         self.locked.extend([self.obs_button, self.replay, self.demo_button, self.minimize_capture])
+        self.light_mode = check(
+            assist,
+            "Game first · 720p30",
+            self.values["auto_light"],
+            lambda v: self.update_pref("auto_light", v),
+        )
+        self.light_mode.setToolTip(
+            "Limit auto capture to 720p at 30 fps and reduce encoder and detection work. Turn off to use replay quality."
+        )
+        self.suggestions = check(
+            assist,
+            "Suggest action clips",
+            self.values["activity_backup"],
+            lambda v: self.update_pref("activity_backup", v),
+        )
+        self.suggestions.setToolTip(
+            "Keep a strong motion or sound peak even without a game event. Adjust sensitivity in Settings."
+        )
+        assist.addStretch()
+        self.score_button = button(assist, "Enable League scores", self.toggle_scores, "compact")
+        self.locked.extend([self.light_mode, self.suggestions, self.score_button])
         self.capture_columns = group = row(local, 14)
         auto = panel(group, pad=15, gap=8)
         head = row(auto)
@@ -475,6 +513,11 @@ class Window(QMainWindow):
             direction.TopToBottom
             if sum(b.minimumSize().width() for b in buttons) + 2 * actions.spacing() + 48 > width
             else direction.LeftToRight
+        )
+        tools = self.capture_tools
+        tool_width = sum(tools.itemAt(i).minimumSize().width() for i in range(tools.count()))
+        tools.setDirection(
+            direction.TopToBottom if tool_width + tools.spacing() > width else direction.LeftToRight
         )
         group.setDirection(
             direction.TopToBottom if required + group.spacing() > width else direction.LeftToRight
@@ -1077,6 +1120,20 @@ class Window(QMainWindow):
             == QMessageBox.StandardButton.Yes
         )
 
+    def toggle_scores(self):
+        from ..league import install_root
+
+        if self.values["league_root"]:
+            if self.update_pref("league_root", ""):
+                self.status.setText("League scores off. Visual detection is available.")
+            return
+
+        def enabled(path):
+            if self.update_pref("league_root", path):
+                self.status.setText("League scores enabled. Start auto capture and enter a match.")
+
+        self.run("League setup", lambda: install_root(self.pref.home), enabled)
+
     def toggle_auto(self):
         if self.busy == "Auto":
             self.stop()
@@ -1084,16 +1141,33 @@ class Window(QMainWindow):
             self.show_page("Game events")
             self.status.setText("Enable a game and choose at least one event first.")
         elif self.confirm(
-            "Watch enabled games until you stop? Only the focused game window will be recorded. Switching away finishes the current session."
+            f"Capture {self.target} at {auto_quality(self.values)}?\n\n"
+            "Only the focused game window is buffered. Switching away finishes the clip and waits for your return. "
+            + (
+                "Strong action can also save a suggested clip. "
+                if self.values["activity_backup"]
+                else ""
+            )
+            + ("Press Ctrl+Alt+F8 to keep a play. " if self.values["hotkey"] else "")
+            + (
+                "Audio is off."
+                if self.values["input_id"] is None
+                else f"Audio input {self.values['input_id']} is on."
+            )
         ):
             values = self.values
             self.last_game_session = None
+            self.auto_result = ""
+            self.score_status = ""
+            self.visual_error = ""
 
-            def review(message):
+            def review(_message):
                 if self.last_game_session:
                     self.ready(self.last_game_session)
                 else:
-                    self.status.setText(message)
+                    self.status.setText(
+                        self.auto_result or "No game detected. Try Game events → Test game window."
+                    )
 
             self.run(
                 "Auto",
@@ -1329,7 +1403,18 @@ class Window(QMainWindow):
         self.elapsed.show()
         self.elapsed.setText(elapsed)
         quality = self.values["manual_quality" if self.busy == "Manual" else "quality"]
-        self.summary.setText(f"{quality}    ·    {label}    ·    {events} marked")
+        recent = ""
+        if self.busy == "Auto":
+            quality = auto_quality(self.values)
+            recent = metrics.get("latest_label", "")
+            sources = [self.score_status, self.visual_error or self.values["detector"]]
+            if self.values["activity_backup"]:
+                sources.append("Action")
+            mode = " · ".join(s for s in sources if s)
+        self.summary.setText(
+            f"{quality}    ·    {label}    ·    {events} marked"
+            + (f"    ·    {recent}" if recent else "")
+        )
         hint = "Ctrl+Alt+F8 to mark" if self.values["hotkey"] else "Shortcut off"
         if self.busy == "Manual" and not self.values["auto_moments"]:
             hint = "Saving the full recording"
@@ -1338,6 +1423,7 @@ class Window(QMainWindow):
         self.status.setText(f"{mode}   ·   {elapsed}   ·   {hint}")
         self.tray.refresh(
             f"{mode}  {elapsed}  ·  {events} marked"
+            + (f"  ·  {recent}" if recent else "")
             + ("  ·  Shortcut unavailable" if failed else ""),
             "live",
         )
@@ -1390,8 +1476,35 @@ class Window(QMainWindow):
                     self.status.setText(f"{self.busy}   ·   {clock(seconds)}   ·   {events} events")
             elif key == "cinema":
                 self.status.setText(value)
+            elif key == "paused":
+                self.save_replay.hide()
+                self.elapsed.hide()
+                self.state.setText("PAUSED")
+                self.capture_title.setText("Giving the game more time")
+                self.summary.setText(value)
+                self.status.setText("Capture paused. Try Game first and Auto encoding.")
+                self.tray.refresh(value, "warning")
+            elif key == "scores":
+                self.score_status = value
+            elif key == "detector_error":
+                self.visual_error = "Visual detector off"
+                self.log.setPlainText(
+                    f"Visual detector unavailable ({value}). Check the detector in Settings."
+                )
             elif key == "saved":
                 self.diagnostics.record("Game session", value)
+                self.auto_result = (
+                    f"Last session · {value['events']} saved"
+                    if value["events"]
+                    else "No highlights. "
+                    + (
+                        "Check detector in Settings."
+                        if self.visual_error
+                        else "Try Sensitive in Settings."
+                        if self.values["activity_backup"]
+                        else "Try Suggest action clips."
+                    )
+                )
                 if value["events"]:
                     self.last_game_session = value
                     self.status.setText(f"Saved {value['events']} clips")
@@ -1404,11 +1517,19 @@ class Window(QMainWindow):
                 self.state.setText("AUTO CAPTURE")
                 self.elapsed.hide()
                 self.capture_title.setText("Waiting for game")
-                self.summary.setText(self.target + "    ·    No recording in progress")
+                self.score_status = self.visual_error = ""
+                self.summary.setText(
+                    self.target + "    ·    " + (self.auto_result or "No recording in progress")
+                )
                 self.status.setText(
                     "Switch to the game window. The launcher and lobby stay private."
                 )
-                self.tray.refresh("Waiting for " + self.target, "watch")
+                self.tray.refresh(
+                    "Waiting for "
+                    + self.target
+                    + (" · " + self.auto_result if self.auto_result else ""),
+                    "watch",
+                )
             else:
                 self.save_replay.setVisible(self.busy == "Auto" and key == "recording")
                 self.state.setText("PREPARING" if key == "loading" else "GAME WINDOW")

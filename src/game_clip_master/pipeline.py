@@ -133,6 +133,8 @@ class Session:
         audio_device=None,
         hotkey=False,
         replay=False,
+        suggestions=None,
+        low_impact=False,
     ):
         if duration is not None and (not math.isfinite(duration) or duration <= 0):
             raise ValueError("Duration must be positive")
@@ -142,6 +144,7 @@ class Session:
             source.prepare(self.controls.stop, max_width)
         self.store.start(getattr(source, "title", type(source).__name__))
         skipped = repeated = stale = 0
+        overloaded = False
         pending = None
         next_sample = 0.0
         with ExitStack() as stack:
@@ -169,6 +172,7 @@ class Session:
                 self.config.post,
                 encoder,
                 replay=replay,
+                low_impact=low_impact,
             )
             track = None
             stack.enter_context(ring)
@@ -180,6 +184,26 @@ class Session:
 
             previous = first.rgb
 
+            latest_label = ""
+
+            def mark(key, when):
+                nonlocal latest_label
+                ring.mark(key, when)
+                if self.events is not None:
+                    latest_label = self.events[key][1]
+                if suggestions:
+                    suggestions.confirmed(when)
+
+            def suggest(peak):
+                nonlocal latest_label
+                if peak is None or peak.time < ring.duration - ring.lag:
+                    return
+                key = self.store.event(peak.time, peak.label, peak.score)
+                if self.events is not None:
+                    self.events[key] = (peak.time, peak.label, peak.score)
+                ring.mark(key, peak.time)
+                latest_label = peak.label
+
             def consume(future):
                 nonlocal stale
                 sample, label = future.result()
@@ -187,7 +211,7 @@ class Session:
                     stale += 1
                     return
                 for key, when in self.decisions((sample, label)):
-                    ring.mark(key, when)
+                    mark(key, when)
 
             try:
                 for frame in chain([first], stream):
@@ -201,6 +225,11 @@ class Session:
                     if index < ring.frames:
                         continue
                     if index - ring.frames > fps * 2:
+                        if replay and self.controls.guard:
+                            # A stalled game or encoder must not destroy plays
+                            # already in the ring. Do not flood it with duplicates.
+                            overloaded = True
+                            break
                         raise RuntimeError(
                             "Encoder fell behind by over two seconds. Lower width or FPS."
                         )
@@ -215,13 +244,13 @@ class Session:
                     ring.push(rgb)
                     previous = rgb
                     for key, when in self.manual(ring.duration):
-                        ring.mark(key, when)
+                        mark(key, when)
                     if pressed() or self.controls.mark.is_set():
                         self.controls.mark.clear()
                         key = self.store.event(frame.time, "manual", 1.0)
                         if self.events is not None:
                             self.events[key] = (frame.time, "manual", 1.0)
-                        ring.mark(key, frame.time)
+                        mark(key, frame.time)
                     if pending is not None and pending.done():
                         consume(pending)
                         pending = None
@@ -229,8 +258,12 @@ class Session:
                         next_sample = (
                             math.floor(frame.time * self.config.sample_fps + 1e-8) + 1
                         ) / self.config.sample_fps
+                        audio = frame.audio
+                        if track and (suggestions or pending is None):
+                            audio = track.take_peak()
+                        if suggestions:
+                            suggest(suggestions.sample(frame.time, rgb, audio))
                         if analyzer is not None and pending is None:
-                            audio = track.take_peak() if track else frame.audio
                             waveform, rate = frame.pcm, frame.rate
                             if track and analyzer.audio_hook:
                                 waveform, rate = track.recent(2), track.rate
@@ -241,6 +274,7 @@ class Session:
                             skipped += 1
                         self.controls.metrics = dict(
                             encoder=ring.encoder,
+                            latest_label=latest_label,
                             shortcut_failed=shortcut_failed,
                             captured_seconds=ring.duration,
                             repeated_frames=repeated,
@@ -259,6 +293,8 @@ class Session:
             capture.close()
             if pending is not None:
                 consume(pending)
+            if suggestions:
+                suggest(suggestions.flush())
             ring.finish()
             for key, (path, start, end) in ring.exports.items():
                 # SQLite retains each trigger. The editor sees one cut for
@@ -274,6 +310,7 @@ class Session:
                 self.record(key, path, start, end, live=True)
         return self.finish() | {
             "encoder": ring.encoder,
+            "overloaded": overloaded,
             "shortcut_failed": shortcut_failed,
             "captured_seconds": ring.duration,
             "repeated_frames": repeated,

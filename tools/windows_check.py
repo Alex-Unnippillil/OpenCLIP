@@ -72,7 +72,33 @@ def exercise(app, window, folder, startup):
         )
     # Exercise the installed background path and stream-copy save. Use a
     # synthetic source and a manual mark, never the runner's desktop.
+    from game_clip_master.editor import load
+    from game_clip_master.highlights import Suggestions
     from game_clip_master.pipeline import Session, Settings
+
+    def match_frames():
+        for i in range(48):
+            color = 30 if i < 16 else (50 + (i // 8 % 2) * 110)
+            yield Frame(i / 24, np.full((180, 320, 3), color, np.uint8))
+
+    with Store(folder) as store:
+        match = Session(store, None, Settings(7, 3, 3, 24), Controls(), keep_events=True)
+        detected = match.live(
+            SimpleNamespace(frames=match_frames),
+            None,
+            24,
+            "libx264",
+            replay=True,
+            suggestions=Suggestions("Balanced", 10),
+            low_impact=True,
+        )
+    saved = load(detected["edl"])["clips"]
+    if (
+        len(saved) != 1
+        or not saved[0]["label"].startswith("Suggested")
+        or probe(Path(detected["edl"]).parent / saved[0]["source"]).duration < 1.9
+    ):
+        raise RuntimeError("Unmarked action was not retained on match close")
 
     def replay():
         with Store(folder) as store:
@@ -130,6 +156,7 @@ def exercise(app, window, folder, startup):
         startup_seconds=round(shown, 3),
         console_visible=console_visible,
         background_replay=True,
+        unmarked_action=True,
         recorded=rec["captured_seconds"],
         samples=rec["samples"],
         export_seconds=media.duration,

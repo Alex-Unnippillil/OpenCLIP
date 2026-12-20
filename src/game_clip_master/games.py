@@ -334,6 +334,10 @@ class EventGate:
         self.visible = None
 
     def update(self, sample, label):
+        # A verified counter increase represents a new play even during a
+        # multikill. Banner cooldowns apply only to persistent visual cues.
+        if label.startswith("Score · ") and label.removeprefix("Score · ") in self.enabled:
+            return Decision(sample.vision, sample.vision == 1.0)
         valid = sample.vision >= self.threshold and label in self.enabled
         fire = (
             valid

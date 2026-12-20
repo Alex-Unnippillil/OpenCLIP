@@ -34,7 +34,17 @@ class SegmentRing:
     """
 
     def __init__(
-        self, directory, size, fps=30, pre=8, post=4, encoder="h264_nvenc", lag=3, *, replay=False
+        self,
+        directory,
+        size,
+        fps=30,
+        pre=8,
+        post=4,
+        encoder="h264_nvenc",
+        lag=3,
+        *,
+        replay=False,
+        low_impact=False,
     ):
         self.output = Path(directory)
         self.output.mkdir(exist_ok=True, parents=True)
@@ -48,6 +58,12 @@ class SegmentRing:
         self.encoder, self.args = negotiate(encoder, width, height, fps)
         self.frames = self.oldest = self.closed = 0
         self.replay = replay
+        self.low_impact = low_impact
+        if low_impact and self.encoder == "libx264":
+            self.args = tuple("superfast" if arg == "veryfast" else arg for arg in self.args) + (
+                "-threads:v",
+                "2",
+            )
         self.limit = 2 * (pre + post) + 1
         self.writes = deque()
         self.pending = []
@@ -65,6 +81,7 @@ class SegmentRing:
             self.proc = start_tool(
                 [
                     *FFMPEG,
+                    *(["-filter_threads", "2"] if self.low_impact else []),
                     "-f",
                     "rawvideo",
                     "-pix_fmt",
@@ -88,7 +105,8 @@ class SegmentRing:
                 cwd=self.root,
                 stdin=subprocess.PIPE,
                 stderr=self.log,
-                creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
+                creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+                | (getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0) if self.low_impact else 0),
                 start_new_session=os.name != "nt",
             )
         except BaseException:

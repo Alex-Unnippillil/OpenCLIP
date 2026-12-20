@@ -6,9 +6,16 @@ Open the installer and launch **Game Clip Master** from Start. Python and the de
 
 Independent, local-first Windows gaming and AI video workstation. Not affiliated with Lenovo or OpenCLIP maintainers. No proprietary Lenovo files, models or assets are redistributed.
 
-![Game Clip Master 0.11 with auto capture, instant replay and manual recording](docs/screens/capture.png)
+![Game Clip Master 0.12 with auto capture, instant replay and manual recording](docs/screens/capture.png)
 
-**Playing League of Legends?** Choose **Enable auto capture** and confirm. Leave **Minimize on start** checked. The tray icon waits for the focused game window. Press **Ctrl+Alt+F8** to mark a play. Right-click the tray icon to **Stop capture**, then click the icon to review your clips. [Background recording and troubleshooting](docs/windows.md#record-in-the-background).
+### Capture your first League highlight
+
+1. On **Capture**, choose **Enable League scores** for player-specific kills, assists and deaths. This optional step downloads Riot’s public certificate once. No sign-in is required.
+2. Leave **Game first**, **Suggest action clips** and **Minimize on start** checked. Click **Enable auto capture**, confirm and enter a match. The tray icon waits through the lobby and turns red when recording.
+3. Play normally. **Score** labels come from local counter changes. **Suggested** labels identify bursts of activity that may be worth reviewing. **Ctrl+Alt+F8** keeps a play manually. Audio starts off.
+4. Right-click the tray icon and choose **Stop capture**. Click the icon to review the saved timeline. Find earlier sessions in **Clip library**.
+
+[Background recording and troubleshooting](docs/windows.md#record-in-the-background) · [Event sources, privacy and limits](docs/compatibility.md#optional-league-player-scores)
 
 **Keep the last play.** Open [Capture → OBS Replay](docs/obs.md) and use your OBS save hotkey. Pick the replays you want and choose **Edit selected**. Use [AI reel](docs/editor.md#build-a-highlight-reel) to pick moments across those clips and set a 15, 30 or 60-second limit. [AI finish](docs/editor.md#finish-highlights) helps choose a thumbnail, write the title and description and set transitions.
 

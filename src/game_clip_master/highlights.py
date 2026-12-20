@@ -83,6 +83,40 @@ class Detector:
             )
 
 
+class Suggestions:
+    """Bounded live backup independent of OCR throughput and the banner gate."""
+
+    def __init__(self, sensitivity, seconds):
+        self.detector = Detector(sensitivity)
+        self.seconds = seconds
+        self.candidate = None
+        self.until = self.next_allowed = 0.0
+
+    def confirmed(self, when):
+        self.candidate = None
+        self.next_allowed = max(self.next_allowed, when + self.seconds)
+
+    def sample(self, when, rgb, audio):
+        peak = self.detector.sample(when, rgb, audio)
+        self.detector.peaks.clear()
+        if not peak or when < max(1.0, self.next_allowed):
+            return
+        if peak.score >= self.detector.threshold:
+            if self.candidate is None:
+                self.until = when + 1.5
+            if self.candidate is None or peak.score > self.candidate.score:
+                self.candidate = peak
+        if when >= self.until:
+            return self.flush()
+
+    def flush(self):
+        if self.candidate is None:
+            return
+        best, self.candidate = self.candidate, None
+        self.next_allowed = best.time + max(60, self.seconds * 3)
+        return Peak(best.time, "Suggested · " + best.label, min(0.69, best.score))
+
+
 class ReplayActivity:
     """Use the same adaptive score on the replay worker without a session history."""
 

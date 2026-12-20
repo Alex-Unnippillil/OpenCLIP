@@ -45,7 +45,12 @@ class Live:
                     return
                 if self.guard and not self.guard():
                     return
-                rgb = read()
+                try:
+                    rgb = read()
+                except WindowClosed:
+                    # The game can close before the foreground HWND changes.
+                    # End the stream normally to flush the replay buffer.
+                    return
                 now = time.monotonic()
                 if rgb is None:
                     if now > deadline:
@@ -77,6 +82,10 @@ class DXCam(Live):
             camera.release()
 
 
+class WindowClosed(Exception):
+    """A window-only capture has ended."""
+
+
 class WindowsCapture(Live):
     def __init__(self, fps=30, monitor=0, *, window=None, guard=None):
         super().__init__(fps, monitor)
@@ -105,11 +114,22 @@ class WindowsCapture(Live):
         )
         convert = rgb_converter()
         latest = None
+        next_conversion = 0.0
         closed = Event()
 
         @capture.event
         def on_frame_arrived(frame, capture_control):
-            nonlocal latest
+            nonlocal latest, next_conversion
+            # Some drivers can deliver updates at display refresh rate despite
+            # the requested interval. Drop excess callbacks before any copying.
+            if self.window:
+                now = time.monotonic()
+                if now + 0.001 < next_conversion:
+                    return
+                interval = 1 / self.fps
+                if now - next_conversion >= interval:
+                    next_conversion = now
+                next_conversion = max(now + interval * 0.8, next_conversion + interval)
             # The native BGRA mapping is valid only during the callback.
             pixels = frame.frame_buffer
             if self.max_width and pixels.shape[1] > self.max_width:
@@ -128,8 +148,8 @@ class WindowsCapture(Live):
 
         def read():
             if closed.is_set():
-                if self.window and self.guard and not self.guard():
-                    return latest
+                if self.window:
+                    raise WindowClosed
                 raise RuntimeError("Windows graphics capture closed")
             return latest
 

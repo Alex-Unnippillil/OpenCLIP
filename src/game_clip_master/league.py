@@ -1,23 +1,70 @@
 """Opt-in Live Client Data reads for the current player on this PC only."""
 
+import hashlib
 import http.client
 import json
 import ssl
 import time
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 from urllib.parse import quote
+from urllib.request import HTTPRedirectHandler, build_opener
 
 from .media import local_path
 
 STATS = {"kills": "Elimination", "assists": "Assist", "deaths": "Failure"}
 
 
+ROOT_FILE = "riotgames-da884275.pem"
+ROOT_HASH = "da884275737f024b33c93ae5d28bdb002768a3cb73752ab40254a32218193521"
+
+
+def verified_root(data):
+    if hashlib.sha256(data).hexdigest() != ROOT_HASH:
+        raise ValueError(
+            "Riot certificate changed. Update OpenCLIP or select a verified root in Game events."
+        )
+    return data.decode("ascii")
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+def install_root(home):
+    """Explicit setup only. No redirects, account requests or system trust changes."""
+    path = local_path(home).resolve() / ROOT_FILE
+    url = "https://static.developer.riotgames.com/docs/lol/riotgames.pem"
+    try:
+        with build_opener(NoRedirect()).open(url, timeout=8) as response:
+            data = response.read(16385)
+    except (OSError, http.client.HTTPException) as exc:
+        raise ValueError(
+            "Could not fetch the Riot certificate. Visual detection is still available."
+        ) from exc
+    verified_root(data)
+    with NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+        tmp.write(data)
+    try:
+        Path(tmp.name).replace(path)
+    finally:
+        Path(tmp.name).unlink(missing_ok=True)
+    LiveClient(path)
+    return str(path)
+
+
 class LiveClient:
     def __init__(self, root):
         # Use the user-selected Riot root only. Never alter the Windows trust store.
         self.tls = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        self.tls.load_verify_locations(
-            cafile=str(local_path(local_path(root).resolve(strict=True)))
-        )
+        path = local_path(root)
+        resolved = local_path(path.resolve(strict=True))
+        if path.name.lower() == ROOT_FILE:
+            with resolved.open("rb") as cert:
+                self.tls.load_verify_locations(cadata=verified_root(cert.read(16385)))
+        else:
+            self.tls.load_verify_locations(cafile=str(resolved))
         self.player = None
 
     def _read(self, path):
@@ -51,7 +98,8 @@ class LiveClient:
 class LeagueEvents:
     """Poll on the analysis worker. Reset the baseline across gaps and score resets."""
 
-    def __init__(self, client, visual, events, notify, clock=time.monotonic):
+    def __init__(self, client, visual, events, notify, clock=time.monotonic, *, tag_scores=False):
+        self.tag_scores = tag_scores
         self.client, self.visual, self.events = client, visual, set(events)
         self.clock, self.notify = clock, notify
         self.previous = self.connected = None
@@ -85,7 +133,7 @@ class LeagueEvents:
                 ):
                     for key, event in STATS.items():
                         if scores[key] > previous[key] and event in self.events:
-                            return 1.0, event
+                            return 1.0, f"Score · {event}" if self.tag_scores else event
         # Victory still comes from visible cues. Do not mistake another player's
         # on-screen kills for changes to the active player's own scoreboard.
         if self.connected and "Victory" not in self.events:

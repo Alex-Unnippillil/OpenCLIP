@@ -9,7 +9,12 @@
 
 ## Record in the background
 
-Close any earlier build before installing. Launch **Game Clip Master** from Start. Check the version in the lower left of the default sidebar. Version 0.11.0 launches media workers without console windows and adds tray controls.
+Close any earlier build before installing. Launch **Game Clip Master** from Start. Check the version in the lower left of the default sidebar. Version 0.12.0 adds the following controls to Capture.
+
+- **Game first** defaults to a maximum width of 1280 pixels at 30 fps for automatic game capture. It lowers the priority of the continuous Windows encoder, limits software H.264 encoding to two threads and reduces visual recognition work. Hardware encoding stays available. Turn this off to use the selected replay quality for game capture too. Full recordings have separate quality settings.
+- **Suggest action clips** looks for sustained movement or a sound burst when audio is enabled. Leave it on if your game has small or short-lived announcements. Turn it off for only the selected game events and manual marks. Adjust sensitivity in **Settings**.
+- **Enable League scores** downloads a verified public certificate once, then checks local score changes during capture. Hover over the tray icon to see the active detector and most recent mark. If certificate setup fails, visual and action detection remain available. [League setup details](compatibility.md#optional-league-player-scores).
+- If capture falls over two seconds behind, OpenCLIP finishes pending clips, pauses for 15 seconds, then checks for a focused game again. The gap is not recorded. If this repeats, check **Game first** and set the encoder to **Auto**.
 
 - **Enable auto capture** watches enabled games after you confirm. League of Legends is enabled by default. With the default profile, the Riot launcher and client lobby are skipped. Wait for the actual match window. Switching away finishes that session and arms the watcher again. For a recognition check, try **Game events → Test game window**. See [game profiles and detection limits](compatibility.md).
 - **Instant replay** buffers the entire selected monitor, even when you switch applications. **Record** saves a continuous video of that monitor. Close private windows first. Audio starts off. Choose **Devices** to check the monitor, encoder and input.

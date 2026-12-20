@@ -2,6 +2,7 @@
 
 import copy
 import json
+import time
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -20,7 +21,7 @@ from .games import (
     foreground,
     validate_games,
 )
-from .highlights import COUNTS, LENGTHS, LEVELS, ReplayActivity
+from .highlights import COUNTS, LENGTHS, LEVELS, ReplayActivity, Suggestions
 from .media import local_path
 from .pipeline import Session, Settings
 from .storage import Store
@@ -68,6 +69,8 @@ def initial(home):
         seconds=30,
         minutes=60,
         auto_moments=True,
+        auto_light=True,
+        activity_backup=True,
         moment_length=8,
         moment_count=5,
         sensitivity="Balanced",
@@ -118,7 +121,14 @@ def validate(values):
             raise ValueError(f"Invalid {key}")
     if not local_path(values["folder"]).is_absolute():
         raise ValueError("Use an absolute library folder")
-    for key in ("hotkey", "notify", "auto_moments", "minimize_capture"):
+    for key in (
+        "hotkey",
+        "notify",
+        "auto_moments",
+        "minimize_capture",
+        "auto_light",
+        "activity_backup",
+    ):
         if type(values[key]) is not bool:
             raise ValueError(f"Check {key}")
     for key in ("monitor", "input_id"):
@@ -171,9 +181,39 @@ def detector(home, values, key):
     )
 
 
-def game_session(store, controls, values, key, marks=()):
+def auto_quality(values):
+    return "720p · 30 fps" if values["auto_light"] else values["quality"]
+
+
+class LiveVisual:
+    """Keep slow model startup and recognition off the capture thread."""
+
+    def __init__(self, load, light, unavailable):
+        self.load, self.light, self.unavailable = load, light, unavailable
+        self.model = None
+        self.next_read = 0
+        self.last = (0.0, "no match")
+
+    def score(self, rgb):
+        if self.load is None or time.monotonic() < self.next_read:
+            return self.last
+        try:
+            if self.model is None:
+                self.model = self.load()
+            self.last = self.model.score(rgb)
+            if self.light:
+                self.next_read = time.monotonic() + 0.48
+        except Exception as exc:
+            # A failed optional detector must not discard pending plays.
+            self.model = self.load = None
+            self.last = (0.0, "no match")
+            self.unavailable(type(exc).__name__)
+        return self.last
+
+
+def game_session(store, controls, values, key, marks=(), *, live=False):
     seconds = values["seconds"]
-    fps = QUALITY[values["quality"]][1]
+    fps = QUALITY[auto_quality(values) if live else values["quality"]][1]
     config = Settings(seconds * 0.7, seconds * 0.3, 3, fps, "16:9", tuple(marks))
     profile = values["games"][key]
     gate = EventGate(profile["events"], cooldown=profile["cooldown"])
@@ -209,7 +249,7 @@ def watch(
     if not any(item["enabled"] for item in settings.values()):
         raise ValueError("Enable a game in Game events first.")
     focus = Focus(settings)
-    width, fps = QUALITY[values["quality"]]
+    width, fps = QUALITY[auto_quality(values)]
     try:
         report("waiting", None)
         while not controls.stop.wait(0.35):
@@ -221,16 +261,26 @@ def watch(
             identity = (target.handle, target.pid)
             controls.guard = lambda identity=identity: active() == identity
             report("loading", GAMES[key].name)
-            vision = detector(home, values, key)
+            vision = LiveVisual(
+                lambda game=key: detector(home, values, game),
+                values["auto_light"],
+                lambda error: report("detector_error", error),
+            )
             if key == "league" and values["league_root"]:
                 from .league import LeagueEvents, LiveClient
 
-                vision = LeagueEvents(
-                    LiveClient(values["league_root"]),
-                    vision,
-                    settings[key]["events"],
-                    lambda mode: report("recording", f"League of Legends  ·  {mode}"),
-                )
+                try:
+                    client = LiveClient(values["league_root"])
+                except (OSError, ValueError):
+                    report("scores", "Certificate unavailable")
+                else:
+                    vision = LeagueEvents(
+                        client,
+                        vision,
+                        settings[key]["events"],
+                        lambda mode: report("scores", mode),
+                        tag_scores=True,
+                    )
             if controls.stop.is_set():
                 break
             if not controls.guard() or monitor() != target:
@@ -242,7 +292,7 @@ def watch(
             report("recording", source.title)
             result = None
             with Store(values["folder"]) as store:
-                session = game_session(store, controls, values, key)
+                session = game_session(store, controls, values, key, live=True)
                 try:
                     result = session.live(
                         source,
@@ -253,6 +303,10 @@ def watch(
                         audio_device=values["input_id"],
                         hotkey=values["hotkey"],
                         replay=True,
+                        low_impact=values["auto_light"],
+                        suggestions=Suggestions(values["sensitivity"], values["seconds"])
+                        if values["activity_backup"]
+                        else None,
                     )
                 except InterruptedError:
                     if not controls.stop.is_set():
@@ -263,6 +317,10 @@ def watch(
             controls.guard = None
             if result is not None:
                 report("saved", result)
+                if result.get("overloaded"):
+                    # Back off instead of repeatedly starting a saturated encoder.
+                    report("paused", "Encoder lag · Retry in 15 seconds")
+                    controls.stop.wait(15)
             del vision
             focus.update(None)
             if not controls.stop.is_set():
