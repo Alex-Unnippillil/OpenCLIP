@@ -83,7 +83,14 @@ def install(root):
     try:
         for name in ("tools", "studio", "docs"):
             shutil.copytree(KIT / name, root / name)
-        for name in ("README.md", "LICENSE", "NOTICE", "pyproject.toml", "build.json"):
+        for name in (
+            "README.md",
+            "LICENSE",
+            "NOTICE",
+            "THIRD_PARTY_NOTICES.txt",
+            "pyproject.toml",
+            "build.json",
+        ):
             shutil.copy2(KIT / name, root / name)
         install_ffmpeg(root)
         print(

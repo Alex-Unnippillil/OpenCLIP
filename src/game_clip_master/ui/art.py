@@ -175,8 +175,23 @@ def landscape(p):
 
 
 class Hero(QFrame):
+    # Redrawing status, controls or OBS stats should never rebuild the landscape.
+    _cached_size = None
+
     def paintEvent(self, event):
-        p = QPainter(self)
+        dpr = self.devicePixelRatioF()
+        key = (self.width(), self.height(), dpr)
+        if self._cached_size != key:
+            self._background = QPixmap(self.size() * dpr)
+            self._background.setDevicePixelRatio(dpr)
+            self._background.fill(Qt.GlobalColor.transparent)
+            with QPainter(self._background) as p:
+                self._paint_background(p)
+            self._cached_size = key
+        with QPainter(self) as p:
+            p.drawPixmap(0, 0, self._background)
+
+    def _paint_background(self, p):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         shape = QPainterPath()
         shape.addRoundedRect(self.rect().toRectF().adjusted(1, 1, -1, -1), 16, 16)
@@ -191,7 +206,6 @@ class Hero(QFrame):
         p.setPen(QPen(QColor("#504673"), 1))
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawPath(shape)
-        p.end()
 
 
 PALETTES = [

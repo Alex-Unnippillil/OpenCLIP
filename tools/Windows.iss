@@ -7,7 +7,7 @@
 [Setup]
 AppId=OpenCLIP-GameClipMaster-{#Build}
 AppName=Game Clip Master
-AppVersion=0.10.1 ({#Build})
+AppVersion=0.10.2 ({#Build})
 AppPublisher=Game Clip Master contributors
 AppPublisherURL=https://github.com/Alex-Unnippillil/OpenCLIP
 AppSupportURL=https://github.com/Alex-Unnippillil/OpenCLIP/issues
@@ -53,9 +53,12 @@ Type: filesandordirs; Name: "{app}\runtime"
 Type: dirifempty; Name: "{app}\bin"
 
 [Code]
-procedure InitializeWizard;
+function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo,
+  MemoComponentsInfo, MemoGroupInfo, MemoTasksInfo: String): String;
 begin
-  WizardForm.ReadyMemo.Lines.Add('Includes a private Python runtime. Internet is needed for missing FFmpeg tools.');
+  Result := 'Installs for your account with a private Python runtime.' + NewLine +
+    'If FFmpeg or ffprobe is missing, Setup downloads and verifies the media tools.' +
+    NewLine + NewLine + ExpandConstant('{app}');
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);

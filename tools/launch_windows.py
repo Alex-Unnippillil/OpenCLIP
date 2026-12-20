@@ -35,18 +35,15 @@ def desktop():
 
         with TemporaryDirectory() as temp:
             folder = Path(temp)
-            window = Window(folder)
+            window = Window(folder, safe=safe)
             window.show()
             splash.close()
             check = runpy.run_path(str(ROOT / "tools" / "windows_check.py"))["exercise"]
             result = check(app, window, folder, start)
             (ROOT / "smoke.json").write_text(result, encoding="utf8")
             return 0
-    window = Window(HOME / "Recovery" if safe else HOME)
+    window = Window(HOME / "Recovery" if safe else HOME, safe=safe)
     if safe:
-        window.values.update(
-            capture_encoder="libx264", manual_quality="720p · 30 fps", preview_fps=15
-        )
         window.status.setText(
             "Safe mode uses a separate library and software capture. Open an existing video to edit it."
         )

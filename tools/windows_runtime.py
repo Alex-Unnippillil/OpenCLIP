@@ -20,7 +20,15 @@ def stage(kit, target):
     target.mkdir(exist_ok=False)
     for name in ("tools", "studio", "docs"):
         shutil.copytree(kit / name, target / name, ignore=shutil.ignore_patterns("__pycache__"))
-    for name in ("README.md", "LICENSE", "NOTICE", "pyproject.toml", "build.json", "wheels.json"):
+    for name in (
+        "README.md",
+        "LICENSE",
+        "NOTICE",
+        "THIRD_PARTY_NOTICES.txt",
+        "pyproject.toml",
+        "build.json",
+        "wheels.json",
+    ):
         shutil.copy2(kit / name, target / name)
     shutil.copy2(Path(__file__), target / "tools" / "windows_runtime.py")
     base = Path(sys.base_prefix)

@@ -1,22 +1,32 @@
 # Windows installation and device acceptance
 
-Use a standard Windows 11 x64 account. Install Git, a supported Python 3.11–3.13 x64 with the Python launcher and App Installer. The tested CI configuration uses Python 3.12 for Windows. Keep Studio's `studio\.venv` separate.
-
 ## Windows setup
 
-Download **Game-Clip-Master-Windows-x64-Python312** from a successful [Game Clip Master CI run on main](https://github.com/Alex-Unnippillil/OpenCLIP/actions/workflows/ci.yml?query=branch%3Amain). Extract the complete ZIP into a short writable local path, then double-click **Setup.exe**. This unsigned x64 C++ program needs the files beside it. Verify the source before launching. Follow Windows and organization policies for downloaded programs.
+1. Download [OpenCLIP-Setup-x64.exe](https://github.com/Alex-Unnippillil/OpenCLIP/releases/latest/download/OpenCLIP-Setup-x64.exe) from [this repository's latest release](https://github.com/Alex-Unnippillil/OpenCLIP/releases/latest). Use Windows 11 x64. The installer is unsigned. Follow your device's policy for unsigned programs. To check the download, compare the output of `Get-FileHash .\OpenCLIP-Setup-x64.exe -Algorithm SHA256` in PowerShell with the [published hash](https://github.com/Alex-Unnippillil/OpenCLIP/releases/latest/download/OpenCLIP-Setup-x64.exe.sha256) from the same release.
+2. Double-click the EXE. Setup includes private Python 3.12, Tk, the Qt desktop and its dependencies. It installs for your account under `%LOCALAPPDATA%\Programs\GameClipMaster\windows-<build>`. If FFmpeg or ffprobe is missing, Setup downloads the Gyan 9.1 archive over HTTPS, verifies the pinned SHA-256 and extracts only those two tools. Allow time for that download. Setup leaves your PATH and drivers alone.
+3. Open **Game Clip Master** from Start or the desktop. Try **Capture → Try demo**, trim and **Export MP4** before recording a match. Pretrained models and the separate Studio application are optional.
+4. Close private windows. Under **Settings → Recording devices**, select a monitor (starting at zero) and click **Test screen capture**. Confirm to capture for two seconds without audio. The result shows the encoder, resolution and repeated frames. The temporary clip is deleted. Test on a moving picture. If capture fails or a recording is black, switch between **DXCam** and **Windows Capture**, check the monitor index again and try 720p at 30 fps. For rolling hardware capture see [OBS Replay](obs.md).
 
-Setup installs under `%LOCALAPPDATA%\Programs\GameClipMaster\<build>`, adds per-user Start menu shortcuts and opens the desktop. It uses installed 64-bit Python 3.12 with Tcl/Tk or tries a per-user install via WinGet. If FFmpeg or ffprobe is absent from PATH, it downloads the same Gyan 9.1 build used by CI, checks the pinned SHA-256 and installs just the two programs privately. Internet access is needed for missing prerequisites. Python packages come from the kit's checked wheels. No admin rights, system PATH edit or driver installation is requested.
+### If the desktop fails to open
 
-A later kit gets a separate installation folder. Optional model packages installed into an older virtual environment may need reinstalling. To uninstall, close the desktop, remove its two Start menu shortcuts and the corresponding program folder. Keep the separate `%LOCALAPPDATA%\GameClipMaster` data folder and any custom recording folders.
+- Search Start for **Game Clip Master - Safe mode**. This starts the bundled app using software graphics, CPU encoding, reduced preview settings and a separate recovery library. Import an existing clip to check editing. Your normal library stays in place.
+- After a problem with an app update, choose **Game Clip Master - Restore original** in Start. It disables automatic updates and returns to the installed version.
+- Open `%LOCALAPPDATA%\Programs\GameClipMaster` in Explorer. In the matching build folder, check `setup.log` for installation failures and `startup.log` for launch errors. Redact private paths before sharing excerpts. If media tools failed to download, check connectivity and free space, then run the installer again.
+- For slow recording or export, open **System → Diagnostics** with **Ctrl+Shift+D** and run **Test export speed**. See [performance checks](performance.md).
+
+Close the desktop and use **Windows Settings → Apps → Installed apps** to remove a standalone build. Remove older builds before reinstalling to refresh shared shortcuts. Keep the separate `%LOCALAPPDATA%\GameClipMaster` data folder and custom recording folders. Optional model packages may need reinstalling in a new build.
+
+### Alternative installation from CI
+
+For development, the **Game-Clip-Master-Windows-x64-Python312** [Actions artifact](https://github.com/Alex-Unnippillil/OpenCLIP/actions/workflows/ci.yml?query=branch%3Amain) also contains a smaller **Setup.exe**. Extract the complete kit to a writable local folder first. This alternative installer needs its neighboring files and uses installed 64-bit Python 3.12 with Tcl/Tk or tries WinGet. For manual installation see [the offline kit](#install-the-offline-kit). Keep Studio's `studio\.venv` separate.
 
 ## Desktop updates
 
-With **Setup.exe** installs, open **Settings → Desktop updates**. **Check and update** checks once. **Update automatically at launch** checks when enabled and in the background on subsequent launches. The default is off. Open the app again from Start to activate an update. Choose **Game Clip Master - Restore original** in Start to return to the bundled code and turn off automatic updates. Standalone folders and source checkouts keep their existing manual install process.
+For installations managed by either installer, open **Settings → Desktop updates**. **Check and update** checks once. **Update automatically at launch** checks when enabled and in the background on subsequent launches. The default is off. Open the app again from Start to activate an update. Choose **Game Clip Master - Restore original** in Start to return to the bundled code and turn off automatic updates. Standalone folders and source checkouts keep their existing manual install process.
 
 Enabling updates trusts code on this repository's public main branch. The updater checks the exact repository and both successful push workflows, verifies that the commit descends from the selected build, downloads the pinned source ZIP and matches each allowed source file to its Git blob ID over HTTPS. This is repository verification, not publisher code signing. An isolated subprocess checks the desktop imports, Studio bridge and media tools before activation. A changed main commit, interrupted download or check failure leaves the selected build in place.
 
-No GitHub login or personal token is used. GitHub receives public commit IDs and ordinary connection metadata. The updater sends no recordings, project paths, prompts or models. Rate limits or an offline connection can delay the next check. If runtime dependencies change, install a new kit. The updater stages app code and Studio bridge modules only. It leaves Python, drivers, FFmpeg, model weights, setup tools and the original install intact.
+No GitHub login or personal token is used. GitHub receives public commit IDs and ordinary connection metadata. The updater sends no recordings, project paths, prompts or models. Rate limits or an offline connection can delay the next check. If runtime dependencies change, download the new installer. The updater stages app code and Studio bridge modules only. It leaves Python, drivers, FFmpeg, model weights, setup tools and the original install intact.
 
 ## Install the offline kit
 

@@ -93,7 +93,7 @@ def test_desktop_seek_trim_split_undo_and_persist(tmp_path, sample, monkeypatch)
         lib.trim()
         assert 0.47 < lib.current()["start"] < 0.53
         t.sound.click()
-        assert t.audio.isMuted()
+        assert t.muted and t.player is None
         lib.style.setCurrentText("Anime")
         lib.ratio.setCurrentText("9:16")
         lib.side.setCurrentText("720")
@@ -138,7 +138,7 @@ def test_desktop_seek_trim_split_undo_and_persist(tmp_path, sample, monkeypatch)
             assert time.monotonic() < deadline
         assert lib.poster.pixmap().width() < lib.poster.pixmap().height()
         t.toggle()
-        assert t.playing
+        assert t.playing and t.audio.isMuted()
         window.show_page("Capture")
         assert not t.playing
     finally:

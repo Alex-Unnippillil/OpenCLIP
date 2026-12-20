@@ -1,5 +1,9 @@
 # Game Clip Master and OpenCLIP Gaming Studio
 
+**[Download OpenCLIP-Setup-x64.exe for Windows](https://github.com/Alex-Unnippillil/OpenCLIP/releases/latest/download/OpenCLIP-Setup-x64.exe)** · [SHA-256](https://github.com/Alex-Unnippillil/OpenCLIP/releases/latest/download/OpenCLIP-Setup-x64.exe.sha256) · [Releases](https://github.com/Alex-Unnippillil/OpenCLIP/releases/latest)
+
+Open the installer and launch **Game Clip Master** from Start. Python and the desktop are included. Setup needs internet if FFmpeg or ffprobe is missing. The build is unsigned. [Setup and recovery](docs/windows.md#windows-setup).
+
 Independent, local-first Windows gaming and AI video workstation. Not affiliated with Lenovo or OpenCLIP maintainers. No proprietary Lenovo files, models or assets are redistributed.
 
 ![Game Clip Master 0.10 editing the built-in Skyline flight sequence](docs/screens/editor.png)
@@ -12,7 +16,11 @@ Independent, local-first Windows gaming and AI video workstation. Not affiliated
 
 ## Start on Windows 11
 
-For the **recommended setup**, extract the complete [Windows kit from a successful main build](https://github.com/Alex-Unnippillil/OpenCLIP/actions/workflows/ci.yml?query=branch%3Amain) and double-click **Setup.exe**. [Windows setup](docs/windows.md#windows-setup) installs per user and fetches missing prerequisites. The unsigned installer stays inside the extracted kit. Choose [Settings → Desktop updates](docs/windows.md#desktop-updates) to opt into automatic updates after both GitHub workflows pass.
+1. Run the [Windows installer](https://github.com/Alex-Unnippillil/OpenCLIP/releases/latest/download/OpenCLIP-Setup-x64.exe) with your regular account. You can use the editor without installing models.
+2. Try **Capture → Try demo**, trim a clip and choose **Export MP4**. To check a monitor before recording, choose **Settings → Recording devices → Test screen capture**. Switch between DXCam and Windows Capture if one fails.
+3. Use [Cut tools](docs/cut-tools.md) to pick moments from the timeline by microphone level, motion, captions or game events. Review the matches and undo with **Ctrl+Z**. [Desktop updates](docs/windows.md#desktop-updates) are opt-in.
+
+### Portable and developer installs
 
 For a portable folder or source checkout, install **Python 3.12 x64** with Tcl/Tk, the Python launcher, and **FFmpeg** with ffprobe on PATH. Choose a fresh local folder with write access.
 

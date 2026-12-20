@@ -318,6 +318,10 @@ class Library:
         self.redo_button.setAccessibleName("Redo")
         self.timeline_button = button(bar, "Timeline", self.toggle_timeline, "compact")
         self.timeline_button.setCheckable(True)
+        self.cut_button = button(bar, "Cut tools", self.cut_tools, "compact")
+        self.cut_button.setToolTip(
+            "Apply rules, search transcripts, save lossless cuts or export a facecam short"
+        )
         self.timeline_button.setToolTip(
             "Show or hide the timeline. Select Auto in Customize to follow window height."
         )
@@ -495,6 +499,7 @@ class Library:
         i = self.list.currentRow()
         for widget in (
             self.save_button,
+            self.cut_button,
             self.find_button,
             self.reel_button,
             self.captions_button,
@@ -561,6 +566,15 @@ class Library:
                     if dialog.points
                     else "Tracking removed from this cut."
                 )
+            dialog.deleteLater()
+
+    def cut_tools(self):
+        from .cut_tools import CutTools
+
+        if self.current() and not self.app.busy:
+            self.transport.pause()
+            dialog = CutTools(self)
+            dialog.exec()
             dialog.deleteLater()
 
     def make_reel(self):

@@ -86,7 +86,7 @@ class Review(QDialog):
         self.edit = button(bar, "Edit here", self.accept, "primary")
         self.edit.setToolTip("Return to this source frame in the editor")
         self.audio = QAudioOutput(self)
-        self.audio.setMuted(editor.transport.audio.isMuted())
+        self.audio.setMuted(editor.transport.muted)
         self.audio.setVolume(0.6)
         self.sound.setText("Unmute" if self.audio.isMuted() else "Mute")
         self.sink = QVideoSink(self)

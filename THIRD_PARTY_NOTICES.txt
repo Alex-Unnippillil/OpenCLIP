@@ -1,0 +1,39 @@
+Game Clip Master for Windows
+
+See NOTICE and LICENSE for project attribution and the Apache License 2.0.
+The packaged runtime retains Python's LICENSE.txt and installed package
+metadata and licenses under .venv-gcm/Lib/site-packages. See wheels.json
+for the specific wheels and SHA-256 digests used in the build.
+
+CPython 3.12, Python Software Foundation and contributors.
+https://www.python.org/downloads/source/
+
+PySide6, Shiboken6 and Qt, The Qt Company and contributors.
+Dynamically loaded. See NOTICE and the license files with the packages.
+https://doc.qt.io/qtforpython-6/licenses.html
+
+OpenCV, OpenCV contributors, Apache License 2.0.
+The opencv-python-headless wheel has its own packaging license and third
+party notices, including those for its video backend.
+https://github.com/opencv/opencv
+https://github.com/opencv/opencv-python
+
+ONNX, ONNX contributors, Apache License 2.0.
+https://github.com/onnx/onnx
+
+ONNX Runtime, Microsoft Corporation, MIT License. Optional separate runtime.
+https://github.com/microsoft/onnxruntime/blob/main/LICENSE
+
+OpenVINO, Intel and contributors, Apache License 2.0.
+https://github.com/openvinotoolkit/openvino
+
+FFmpeg, FFmpeg developers. The standalone command-line programs are external.
+Setup uses the installed pair or separately downloads Gyan's 9.1 full build.
+Use ffmpeg -buildconf and ffmpeg -L on the selected executable for its exact
+build options and license. The full build includes GPL components.
+https://github.com/GyanD/codexffmpeg/releases/tag/9.1
+https://www.gyan.dev/ffmpeg/builds/
+https://ffmpeg.org/download.html
+
+Inno Setup, Jordan Russell and Martijn Laan.
+https://jrsoftware.org/isinfo.php

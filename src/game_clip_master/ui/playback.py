@@ -4,7 +4,6 @@ from time import perf_counter
 
 from PySide6.QtCore import Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QPainter, QPixmap
-from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer, QVideoSink
 from PySide6.QtWidgets import QLabel, QSizePolicy, QSlider
 
 from ..editor.captions import at
@@ -79,15 +78,9 @@ class Transport:
     def __init__(self, editor, layout):
         self.editor = editor
         self.app = editor.app
-        self.player = QMediaPlayer(self.app)
-        self.audio = QAudioOutput(self.app)
-        self.player.setAudioOutput(self.audio)
-        self.sink = QVideoSink(self.app)
-        self.sink.videoFrameChanged.connect(self.frame)
-        self.player.setVideoSink(self.sink)
-        self.player.positionChanged.connect(self.progress)
-        self.player.mediaStatusChanged.connect(self.status)
-        self.player.errorOccurred.connect(self.error)
+        self.player = None
+        self.audio = None
+        self.muted = False
         self.playing = False
         self.advancing = False
         self.next_paint = 0
@@ -131,9 +124,26 @@ class Transport:
         self.jump.setToolTip("Jump to the detected moment")
         self.jump.hide()
 
+    def prepare_player(self):
+        if self.player is not None:
+            return
+        from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer, QVideoSink
+
+        player = QMediaPlayer(self.app)
+        self.audio = QAudioOutput(self.app)
+        self.audio.setMuted(self.muted)
+        player.setAudioOutput(self.audio)
+        self.sink = QVideoSink(self.app)
+        self.sink.videoFrameChanged.connect(self.frame)
+        player.setVideoSink(self.sink)
+        player.positionChanged.connect(self.progress)
+        player.mediaStatusChanged.connect(self.status)
+        player.errorOccurred.connect(self.error)
+        self.player = player
+
     def set_clip(self, c, position=None):
         self.pause(False)
-        if self.player.source() != QUrl.fromLocalFile(c["source"]):
+        if self.player is not None and self.player.source() != QUrl.fromLocalFile(c["source"]):
             self.player.stop()
             self.player.setSource(QUrl())
         self.last = None
@@ -174,8 +184,10 @@ class Transport:
         self.subtitle.show()
 
     def mute(self):
-        self.audio.setMuted(not self.audio.isMuted())
-        self.sound.setText("Unmute" if self.audio.isMuted() else "Mute")
+        self.muted = not self.muted
+        if self.audio is not None:
+            self.audio.setMuted(self.muted)
+        self.sound.setText("Unmute" if self.muted else "Mute")
 
     def to_event(self):
         if self.scrub.marker is not None:
@@ -214,6 +226,11 @@ class Transport:
         except (OSError, ValueError) as exc:
             self.app.status.setText(str(exc))
             return
+        try:
+            self.prepare_player()
+        except (RuntimeError, OSError, ImportError) as exc:
+            self.app.status.setText(f"Playback unavailable. You can still trim and export. {exc}")
+            return
         self.debounce.stop()
         self.editor.cancel_still()
         self.next_paint = 0
@@ -237,6 +254,8 @@ class Transport:
             self.player.play()
 
     def status(self, status):
+        from PySide6.QtMultimedia import QMediaPlayer
+
         if status == QMediaPlayer.MediaStatus.LoadedMedia:
             self.start()
         elif self.playing and status == QMediaPlayer.MediaStatus.EndOfMedia:
@@ -306,6 +325,7 @@ class Transport:
 
     def close(self):
         self.pause(False)
-        self.player.stop()
-        self.player.setSource(QUrl())
+        if self.player is not None:
+            self.player.stop()
+            self.player.setSource(QUrl())
         self.last = None

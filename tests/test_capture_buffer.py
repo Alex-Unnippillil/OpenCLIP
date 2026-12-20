@@ -95,3 +95,30 @@ def test_abort_cleans_ring(tmp_path):
     ):
         ring.push(np.zeros((1, 2, 3), dtype=np.uint8))
     assert not list(tmp_path.iterdir())
+
+
+def test_recording_diagnostic_uses_disposable_library():
+    from game_clip_master.capture import Frame
+    from game_clip_master.controls import Controls
+    from game_clip_master.recording import check_capture
+
+    def frames():
+        for i in range(22):
+            yield Frame(i / 10, np.full((72, 128, 3), i, np.uint8))
+
+    report = check_capture(SimpleNamespace(frames=frames), Controls(), 128, 10, "libx264")
+    assert report == dict(
+        captured_seconds=2.0, encoder="libx264", width=128, height=72, repeated_frames=0
+    )
+
+
+def test_capture_channel_order_and_owned_memory(monkeypatch):
+    from game_clip_master.capture.windows import rgb_converter
+
+    pixels = np.arange(4 * 64 * 64, dtype=np.uint8).reshape(64, 64, 4)
+    expected = pixels[:, :, 2::-1].copy()
+    native = rgb_converter()(pixels)
+    monkeypatch.setitem(sys.modules, "cv2", None)
+    fallback = rgb_converter()(pixels)
+    pixels.fill(0)
+    assert np.array_equal(native, expected) and np.array_equal(fallback, expected)

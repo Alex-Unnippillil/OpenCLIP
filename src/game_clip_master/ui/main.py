@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import cli
-from ..capture.windows import DXCam
+from ..capture.windows import DXCam, WindowsCapture
 from ..controls import Controls
 from ..games import GAMES
 from ..highlights import COUNTS, LENGTHS, LEVELS, scan
@@ -62,17 +62,37 @@ PAGES = {
 }
 
 
+SCREEN_SOURCES = {"dxcam": "DXCam", "windows": "Windows Capture"}
+
+
+def screen_source(values, fps):
+    backend = WindowsCapture if values["screen_source"] == "windows" else DXCam
+    return backend(fps, values["monitor"])
+
+
 def clock(seconds):
     seconds = int(seconds)
     return f"{seconds // 3600:02}:{seconds // 60 % 60:02}:{seconds % 60:02}"
 
 
 class Window(QMainWindow):
-    version = "0.10.1"
+    version = "0.10.2"
 
-    def __init__(self, home):
+    def __init__(self, home, *, safe=False):
         super().__init__()
         self.pref = Preferences(home)
+        if safe:
+            self.pref.data.update(
+                screen_source="windows",
+                capture_encoder="libx264",
+                manual_quality="720p · 30 fps",
+                quality="720p · 30 fps",
+                preview_fps=15,
+                show_thumbs=False,
+                startup="Capture",
+                input_id=None,
+                device="cpu",
+            )
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="gcm")
         self.task = None
         self.messages = SimpleQueue()
@@ -690,6 +710,13 @@ class Window(QMainWindow):
         self.setup_command = command
         card = panel(layout)
         text(card, "Recording devices", "headline")
+        self.option(card, "Manual and replay capture", "screen_source", SCREEN_SOURCES)
+        text(
+            card,
+            "If capture fails or shows a black screen, try the other capture method. Check the monitor number again when switching.",
+            "small",
+            True,
+        )
         self.option(
             card, "Manual and replay monitor", "monitor", {n: f"Monitor {n}" for n in range(10)}
         )
@@ -699,6 +726,8 @@ class Window(QMainWindow):
             "sub",
             True,
         )
+        self.check_capture = button(card, "Test screen capture", self.test_capture, "compact")
+        self.check_capture.setToolTip("Test the selected monitor and encoder for two seconds")
         bar = row(card)
         text(bar, "Audio input", "sub")
         self.devices = choice(
@@ -730,6 +759,40 @@ class Window(QMainWindow):
         )
         button(bar, "Change folder", self.change_folder)
         bar.addStretch()
+
+    def test_capture(self):
+        from ..recording import check_capture
+
+        settings = self.values.copy()
+        method = SCREEN_SOURCES[settings["screen_source"]]
+        if (
+            QMessageBox.question(
+                self,
+                "Test screen capture",
+                f"Capture monitor {settings['monitor']} with {method} for two seconds? "
+                "The test runs without audio. It deletes the test clip when finished.",
+            )
+            != QMessageBox.StandardButton.Yes
+        ):
+            return
+        width, fps = QUALITY[settings["manual_quality"]]
+
+        def work():
+            return check_capture(
+                screen_source(settings, fps), self.controls, width, fps, settings["capture_encoder"]
+            )
+
+        def done(result):
+            message = (
+                f"{method}  ·  {result['encoder']}  ·  {result['width']} × {result['height']}  ·  "
+                f"{result['captured_seconds']:.1f} s  ·  {result['repeated_frames']} repeated frames"
+            )
+            if result["repeated_frames"] > fps // 4:
+                message += "  ·  Try 720p or change the capture method."
+            self.status.setText(message)
+            self.log.setPlainText(message)
+
+        self.run("Capture test", work, done)
 
     def list_devices(self):
         try:
@@ -1001,7 +1064,11 @@ class Window(QMainWindow):
         dialog.setWindowTitle("Instant replay")
         dialog.setFixedWidth(480)
         form = box(dialog, pad=22, gap=12)
-        text(form, f"Monitor {monitor}   /   {seconds} seconds", "headline")
+        text(
+            form,
+            f"{SCREEN_SOURCES[values['screen_source']]}   /   Monitor {monitor}   /   {seconds} seconds",
+            "headline",
+        )
         text(
             form,
             f"{values['quality']}   ·   "
@@ -1066,7 +1133,12 @@ class Window(QMainWindow):
             self.run(
                 "Replay",
                 lambda: replay_session(
-                    self.pref.home, values, self.controls, DXCam(fps, monitor), selected, query
+                    self.pref.home,
+                    values,
+                    self.controls,
+                    screen_source(values, fps),
+                    selected,
+                    query,
                 ),
                 finished,
             )
@@ -1082,7 +1154,7 @@ class Window(QMainWindow):
             after = f" Keep the full video and open up to {data['moment_count']} automatic highlights of {data['moment_length']} seconds each. Mark important plays with Mark moment"
             after += " or Ctrl+Alt+F8." if data["hotkey"] else "."
         if not self.confirm(
-            f"Record the entire screen on monitor {data['monitor']} for up to {data['minutes']} minutes? Close private windows first.{after}"
+            f"Use {SCREEN_SOURCES[data['screen_source']]} to record the entire screen on monitor {data['monitor']} for up to {data['minutes']} minutes? Close private windows first.{after}"
         ):
             return
         width, fps = QUALITY[data["manual_quality"]]
@@ -1091,7 +1163,7 @@ class Window(QMainWindow):
             with Store(data["folder"]) as store:
                 return record(
                     store,
-                    DXCam(fps, data["monitor"]),
+                    screen_source(data, fps),
                     self.controls,
                     width,
                     fps,
@@ -1142,6 +1214,8 @@ class Window(QMainWindow):
                 "Auto",
                 "Import",
                 "Window check",
+                "Capture test",
+                "Draft export",
                 "Benchmark",
                 "Search",
                 "Export",
@@ -1213,7 +1287,11 @@ class Window(QMainWindow):
                             f"Buffering   ·   {clock(seconds)}   ·   {events} clips   ·   {hint}"
                         )
                     continue
-                if self.busy in ("Export", "Preview") and not self.controls.stop.is_set():
+                if self.busy == "Draft export" and not self.controls.stop.is_set():
+                    self.status.setText(
+                        f"Exporting drafts   ·   {min(99, round(100 * seconds / max(total, 0.001)))}%"
+                    )
+                elif self.busy in ("Export", "Preview") and not self.controls.stop.is_set():
                     operation = "Preparing preview" if self.busy == "Preview" else "Exporting MP4"
                     self.status.setText(
                         f"{operation}   ·   {min(99, round(100 * seconds / max(total, 0.001)))}%"
@@ -1254,7 +1332,15 @@ class Window(QMainWindow):
             self.diagnostics.record(operation, result)
         except Exception as exc:
             self.diagnostics.record(operation, self.controls.metrics, error=exc)
-            self.status.setText(str(exc)[:175])
+            if (
+                operation in ("Manual", "Replay", "Capture test")
+                and not self.controls.stop.is_set()
+            ):
+                self.status.setText(
+                    f"{str(exc)[:85]} · In Settings, check the monitor and try another capture method."
+                )
+            else:
+                self.status.setText(str(exc)[:175])
             self.log.setPlainText(str(exc))
 
     def closeEvent(self, event):

@@ -13,6 +13,7 @@ def exercise(app, window, folder, startup):
     from game_clip_master.media import probe
     from game_clip_master.recording import record
     from game_clip_master.storage import Store
+    from game_clip_master.ui.cut_tools import CutTools
 
     app.processEvents()
     if not window.isVisible():
@@ -45,6 +46,12 @@ def exercise(app, window, folder, startup):
     lib = window.library
     if not lib.load(rec["edl"]):
         raise RuntimeError(window.status.text())
+    tools = CutTools(lib)
+    tools.show()
+    app.processEvents()
+    if not tools.isVisible():
+        raise RuntimeError("Cut tools did not open")
+    tools.close()
     lib.timeline.trim(0, 0.25, 1.75)
     lib.timeline.plan["encode_on"] = "cpu"
     lib.rebuild(0)

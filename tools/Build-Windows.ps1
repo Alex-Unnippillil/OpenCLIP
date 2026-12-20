@@ -19,12 +19,18 @@ if ($LASTEXITCODE) { throw 'Could not stage the Windows application' }
 & $iscc '/Qp' "/DStage=$stage" "/DBuild=$id" "/O$Destination" "$PSScriptRoot\Windows.iss"
 if ($LASTEXITCODE) { throw "Inno Setup failed with $LASTEXITCODE" }
 $installer = Join-Path $Destination 'OpenCLIP-Setup-x64.exe'
+# Exercise the same path as a user with neither Python nor FFmpeg installed.
+$env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
 $setup = Start-Process -FilePath $installer -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=""$test"" /LOG=""$work\install.log""" -Wait -PassThru
 if ($setup.ExitCode -or !(Test-Path "$test\installed.json")) {
     Get-Content "$work\install.log" -Tail 32 -ErrorAction SilentlyContinue
     Get-Content "$test\setup.log" -Tail 32 -ErrorAction SilentlyContinue
     throw "Installer failed with $($setup.ExitCode)"
 }
+foreach ($mediaTool in 'ffmpeg.exe','ffprobe.exe') {
+    if (!(Test-Path "$test\bin\$mediaTool")) { throw "Missing private media tool $mediaTool" }
+}
+Write-Host "Verified private media tools without system Python or FFmpeg on PATH"
 $shell = New-Object -ComObject WScript.Shell
 $programs = [Environment]::GetFolderPath('Programs')
 $env:QT_QPA_PLATFORM = 'windows'

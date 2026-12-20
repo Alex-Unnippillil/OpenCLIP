@@ -10,6 +10,15 @@ import numpy as np
 from . import Frame
 
 
+def rgb_converter():
+    """Allocate an owned frame before the WGC callback returns."""
+    try:
+        import cv2
+    except (ImportError, OSError):
+        return lambda pixels: np.ascontiguousarray(pixels[:, :, 2::-1])
+    return lambda pixels: cv2.cvtColor(pixels, cv2.COLOR_BGRA2RGB)
+
+
 class Live:
     guard = None
 
@@ -86,6 +95,7 @@ class WindowsCapture(Live):
             cursor_capture=False,
             minimum_update_interval=1000 // self.fps,
         )
+        convert = rgb_converter()
         latest = None
         closed = Event()
 
@@ -93,7 +103,7 @@ class WindowsCapture(Live):
         def on_frame_arrived(frame, capture_control):
             nonlocal latest
             # The native BGRA mapping is valid only during the callback.
-            latest = np.ascontiguousarray(frame.frame_buffer[:, :, 2::-1])
+            latest = convert(frame.frame_buffer)
 
         @capture.event
         def on_closed():

@@ -2,20 +2,25 @@
 
 import json
 import math
+from functools import cache
 from importlib.resources import files
-
-from jsonschema import Draft202012Validator
 
 from ..media import local_path
 from .camera import validate_track
 from .mixer import validate_mix
 
 SCHEMA = json.loads(files(__package__).joinpath("edl.schema.json").read_text(encoding="utf-8"))
-VALIDATOR = Draft202012Validator(SCHEMA)
+
+
+@cache
+def validator():
+    from jsonschema import Draft202012Validator
+
+    return Draft202012Validator(SCHEMA)
 
 
 def validate(edl):
-    error = next(VALIDATOR.iter_errors(edl), None)
+    error = next(validator().iter_errors(edl), None)
     if error:
         raise ValueError(f"{error.json_path}: {error.message}")
     if "mix" in edl:

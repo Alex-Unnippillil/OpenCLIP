@@ -37,6 +37,33 @@ def add_media(store, path, label, source=None, fps=30):
     return {"session": store.session, "edl": str(plan), "events": 1, "output": str(media.path)}
 
 
+def check_capture(source, controls, width, fps, encoder):
+    """Use the real recording pipeline in a disposable library with audio disabled."""
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+
+    from .storage import Store
+
+    with TemporaryDirectory(prefix="gcm-test-") as tmp:
+        with Store(Path(tmp)) as store:
+            result = record(
+                store,
+                source,
+                controls,
+                width,
+                fps,
+                2,
+                None,
+                preferences={"capture_encoder": encoder},
+            )
+        if controls.stop.is_set():
+            raise InterruptedError("Capture test cancelled")
+        media = probe(result["output"])
+        return {
+            key: result[key] for key in ("captured_seconds", "encoder", "repeated_frames")
+        } | dict(width=media.width, height=media.height)
+
+
 def record(store, source, controls, width, fps, max_seconds, device=None, *, preferences=None):
     if not (0 < max_seconds <= 7200 and 1 <= fps <= 120 and width >= 2):
         raise ValueError("Check recording duration and quality")

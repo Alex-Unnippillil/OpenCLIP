@@ -12,7 +12,7 @@ Push-Location (Split-Path -Parent $PSScriptRoot)
 try {
     python -m pip wheel --wheel-dir $wheels '.[capture-win,inspect,openvino,desktop]'
     if ($LASTEXITCODE -ne 0) { throw 'Failed to build offline wheels.' }
-    Copy-Item -LiteralPath 'Game-Clip-Master.cmd','README.md','LICENSE','NOTICE','pyproject.toml' -Destination $kit
+    Copy-Item -LiteralPath 'Game-Clip-Master.cmd','README.md','LICENSE','NOTICE','THIRD_PARTY_NOTICES.txt','pyproject.toml' -Destination $kit
     Copy-Item -LiteralPath 'docs' -Destination $kit -Recurse
     # Keep Studio modules separate from the Apache-licensed package. No ML stack is imported by the helper.
     $studio = Join-Path $kit 'studio'
