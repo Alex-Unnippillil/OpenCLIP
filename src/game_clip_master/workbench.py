@@ -75,6 +75,7 @@ def initial(home):
         screen_source="dxcam",
         style="Auto",
         notify=True,
+        minimize_capture=True,
         folder=str(home),
         detector="On-screen text",
         device="cpu",
@@ -117,7 +118,7 @@ def validate(values):
             raise ValueError(f"Invalid {key}")
     if not local_path(values["folder"]).is_absolute():
         raise ValueError("Use an absolute library folder")
-    for key in ("hotkey", "notify", "auto_moments"):
+    for key in ("hotkey", "notify", "auto_moments", "minimize_capture"):
         if type(values[key]) is not bool:
             raise ValueError(f"Check {key}")
     for key in ("monitor", "input_id"):
@@ -253,9 +254,13 @@ def watch(
                         hotkey=values["hotkey"],
                         replay=True,
                     )
+                except InterruptedError:
+                    if not controls.stop.is_set():
+                        raise
                 except RuntimeError as exc:
                     if str(exc) != "No frames captured" or controls.guard():
                         raise
+            controls.guard = None
             if result is not None:
                 report("saved", result)
             del vision

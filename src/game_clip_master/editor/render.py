@@ -9,6 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from ..media import FFMPEG, LOCAL, local_path, probe, run
+from ..processes import start_tool
 from ..styles import grade
 from . import load
 from .camera import pan
@@ -87,7 +88,7 @@ def encode(args, controls, elapsed, total, log):
         raise InterruptedError("Export cancelled")
     # A progress file avoids blocking on a pipe while the encoder is busy.
     deadline = time.monotonic() + 3600
-    with subprocess.Popen(
+    with start_tool(
         [*args[:-1], "-progress", str(log), args[-1]],
         stderr=subprocess.PIPE,
         text=True,

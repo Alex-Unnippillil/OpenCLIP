@@ -15,6 +15,7 @@ from .editor import save, validate
 from .editor.render import render
 from .editor.timeline import preview
 from .media import local_path, probe
+from .processes import start_tool
 from .recording import add_media
 from .storage import Store
 
@@ -239,7 +240,7 @@ def worker(request, stop, report):
     """Only the installed helper runs. The child imports Studio independently of the Qt app."""
     with TemporaryDirectory() as temp:
         pause = Path(temp) / "pause"
-        with subprocess.Popen(
+        with start_tool(
             [sys.executable, "-I", "-B", "-u", str(bridge_path()), str(pause)],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,

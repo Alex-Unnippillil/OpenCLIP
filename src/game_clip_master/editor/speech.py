@@ -2,13 +2,13 @@
 
 import hashlib
 import math
-import subprocess
 from importlib.util import find_spec
 
 import numpy as np
 
 from ..doctor import require_single_runtime
 from ..media import FFMPEG, LOCAL, local_path, probe
+from ..processes import run_tool
 from .captions import sequence
 
 REPOSITORY = "Systran/faster-whisper-tiny.en"
@@ -91,7 +91,7 @@ def prepare(home):
 
 def samples(path, start, length):
     """Decode only the included interval. At most 28 seconds of mono PCM per request."""
-    result = subprocess.run(
+    result = run_tool(
         [
             *FFMPEG,
             *LOCAL,

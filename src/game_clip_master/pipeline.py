@@ -10,6 +10,7 @@ from itertools import chain
 from .buffer import SegmentRing
 from .capture import Frame, FrameCapturer, resize
 from .capture.audio import AudioTrack
+from .capture.windows import Live
 from .controls import Controls, shortcut
 from .editor import save
 
@@ -137,16 +138,24 @@ class Session:
             raise ValueError("Duration must be positive")
         if max_width < 2 or fps < self.config.sample_fps:
             raise ValueError("Capture FPS must cover the sampling rate and width must be >= 2")
+        if isinstance(source, Live):
+            source.prepare(self.controls.stop, max_width)
         self.store.start(getattr(source, "title", type(source).__name__))
         skipped = repeated = stale = 0
         pending = None
         next_sample = 0.0
         with ExitStack() as stack:
             capture = stack.enter_context(ExitStack())
-            pressed = capture.enter_context(shortcut(hotkey))
+            if replay:
+                pressed, shortcut_failed = self.controls.open_shortcut(capture, hotkey)
+            else:
+                pressed = capture.enter_context(shortcut(hotkey))
+                shortcut_failed = False
             stream = capture.enter_context(closing(source.frames()))
             first = next(stream, None)
             if first is None:
+                if self.controls.stop.is_set():
+                    raise InterruptedError("Capture stopped before the first frame")
                 raise RuntimeError("No frames captured")
             h, w = first.rgb.shape[:2]
             width = min(w, max_width) // 2 * 2
@@ -232,6 +241,7 @@ class Session:
                             skipped += 1
                         self.controls.metrics = dict(
                             encoder=ring.encoder,
+                            shortcut_failed=shortcut_failed,
                             captured_seconds=ring.duration,
                             repeated_frames=repeated,
                             skipped_samples=skipped,
@@ -264,6 +274,7 @@ class Session:
                 self.record(key, path, start, end, live=True)
         return self.finish() | {
             "encoder": ring.encoder,
+            "shortcut_failed": shortcut_failed,
             "captured_seconds": ring.duration,
             "repeated_frames": repeated,
             "skipped_samples": skipped,

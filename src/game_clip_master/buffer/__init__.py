@@ -13,6 +13,7 @@ from tempfile import TemporaryDirectory, TemporaryFile
 import numpy as np
 
 from ..media import FFMPEG, run
+from ..processes import start_tool
 from .encoder import negotiate
 
 
@@ -61,7 +62,7 @@ class SegmentRing:
         self.log = TemporaryFile()
         self.writer = ThreadPoolExecutor(max_workers=1)
         try:
-            self.proc = subprocess.Popen(
+            self.proc = start_tool(
                 [
                     *FFMPEG,
                     "-f",

@@ -7,6 +7,16 @@
 3. Open **Game Clip Master** from Start or the desktop. Try **Capture → Try demo**, trim and **Export MP4** before recording a match. Pretrained models and the separate Studio application are optional.
 4. Close private windows. Under **Settings → Recording devices**, select a monitor (starting at zero) and click **Test screen capture**. Confirm to capture for two seconds without audio. The result shows the encoder, resolution and repeated frames. The temporary clip is deleted. Test on a moving picture. If capture fails or a recording is black, switch between **DXCam** and **Windows Capture**, check the monitor index again and try 720p at 30 fps. For rolling hardware capture see [OBS Replay](obs.md).
 
+## Record in the background
+
+Close any earlier build before installing. Launch **Game Clip Master** from Start. Check the version in the lower left of the default sidebar. Version 0.11.0 launches media workers without console windows and adds tray controls.
+
+- **Enable auto capture** watches enabled games after you confirm. League of Legends is enabled by default. With the default profile, the Riot launcher and client lobby are skipped. Wait for the actual match window. Switching away finishes that session and arms the watcher again. For a recognition check, try **Game events → Test game window**. See [game profiles and detection limits](compatibility.md).
+- **Instant replay** buffers the entire selected monitor, even when you switch applications. **Record** saves a continuous video of that monitor. Close private windows first. Audio starts off. Choose **Devices** to check the monitor, encoder and input.
+- **Minimize on start** sends capture to the Windows notification area after confirmation. Look under the hidden icons arrow if needed. Without a system tray the app minimizes to the taskbar. Clear the checkbox to keep the controls visible. **Run in background** hides them again while recording.
+- Hover over the tray icon to check status. Right-click for **Stop capture** or to mark a moment in instant replay or manual highlight mode. During a match use **Ctrl+Alt+F8** so the game stays focused. When another application owns the shortcut, automatic detection keeps running. Check the tooltip or **System → Diagnostics** for warnings. Clear **Notify when clips are ready** to suppress saved-clip notifications.
+- Click the tray icon to return. A completed background recording waits for you to reopen the editor. If capture stops unexpectedly, reopen the window for details. Use **Test capture** for a two-second monitor test without audio. A monitor test only checks that monitor and encoder. It cannot validate a game's window capture permissions.
+
 ### If the desktop fails to open
 
 - Search Start for **Game Clip Master - Safe mode**. This starts the bundled app using software graphics, CPU encoding, reduced preview settings and a separate recovery library. Import an existing clip to check editing. Your normal library stays in place.

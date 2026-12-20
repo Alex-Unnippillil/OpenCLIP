@@ -13,6 +13,13 @@ class Controls:
         self.guard = guard
         self.metrics = {}
 
+    def open_shortcut(self, stack, enabled):
+        """A busy system shortcut must not cancel a desktop recording."""
+        try:
+            return stack.enter_context(shortcut(enabled)), False
+        except (OSError, RuntimeError):
+            return (lambda: False), True
+
     def report(self, seconds, scores, events):
         if self.progress:
             self.progress(seconds, scores, events)

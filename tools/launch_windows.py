@@ -108,7 +108,13 @@ def boot():
         if not bridge_path().is_file():
             raise ValueError("Missing Studio helper.")
         for name in ("ffmpeg", "ffprobe"):
-            subprocess.run([name, "-version"], stdout=subprocess.DEVNULL, check=True, timeout=20)
+            subprocess.run(
+                [name, "-version"],
+                stdout=subprocess.DEVNULL,
+                check=True,
+                timeout=20,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
         print("Managed desktop, audio mixer, OpenCV, Studio bridge and media tools verified.")
         return 0
     # Avoid the CLI error handler. A Start menu process has no visible console.

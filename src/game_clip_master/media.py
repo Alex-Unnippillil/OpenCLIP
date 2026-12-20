@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryFile
 
+from .processes import run_tool, start_tool
+
 FFMPEG = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-n"]
 LOCAL = ["-protocol_whitelist", "file,pipe"]
 VIDEO = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v", ".ts"}
@@ -44,7 +46,7 @@ class Media:
 
 
 def run(args, timeout=600):
-    result = subprocess.run(
+    result = run_tool(
         args, capture_output=True, timeout=timeout, encoding="utf-8", errors="replace"
     )
     if result.returncode:
@@ -95,7 +97,7 @@ def probe(source: Path) -> Media:
 def decoded(args):
     """Drain errors to a temporary file so a full stderr pipe cannot block decoding."""
     with TemporaryFile() as log:
-        proc = subprocess.Popen([*FFMPEG, *args, "pipe:1"], stdout=subprocess.PIPE, stderr=log)
+        proc = start_tool([*FFMPEG, *args, "pipe:1"], stdout=subprocess.PIPE, stderr=log)
         try:
             yield proc.stdout
             if proc.wait(timeout=30):

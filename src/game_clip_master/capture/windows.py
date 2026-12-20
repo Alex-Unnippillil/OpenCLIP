@@ -21,6 +21,12 @@ def rgb_converter():
 
 class Live:
     guard = None
+    cancel = None
+    max_width = None
+
+    def prepare(self, stop, width):
+        self.cancel = stop
+        self.max_width = width
 
     def __init__(self, fps=30, monitor=0):
         if not 1 <= fps <= 120 or monitor < 0:
@@ -35,6 +41,8 @@ class Live:
             deadline = time.monotonic() + 10
             start = None
             while True:
+                if self.cancel is not None and self.cancel.is_set():
+                    return
                 if self.guard and not self.guard():
                     return
                 rgb = read()
@@ -103,7 +111,16 @@ class WindowsCapture(Live):
         def on_frame_arrived(frame, capture_control):
             nonlocal latest
             # The native BGRA mapping is valid only during the callback.
-            latest = convert(frame.frame_buffer)
+            pixels = frame.frame_buffer
+            if self.max_width and pixels.shape[1] > self.max_width:
+                # Scale while the native buffer is mapped. At 4K this avoids
+                # converting and allocating 24 MiB of RGB for a 720p output.
+                from . import resize
+
+                h, w = pixels.shape[:2]
+                width = self.max_width // 2 * 2
+                pixels = resize(pixels, (width, max(2, round(h * width / w / 2) * 2)))
+            latest = convert(pixels)
 
         @capture.event
         def on_closed():

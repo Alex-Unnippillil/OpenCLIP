@@ -39,7 +39,8 @@ def tool(name):
     return p
 
 def run(args, timeout=600):
-    r = subprocess.run(args, capture_output=True, text=True, errors="replace", timeout=timeout)
+    r = subprocess.run(args, capture_output=True, text=True, errors="replace", timeout=timeout,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     if r.returncode:
         raise RuntimeError((r.stderr or r.stdout or "Command failed")[-1800:])
     return r.stdout
@@ -248,7 +249,8 @@ class Recorder:
                 "-pix_fmt", "yuv420p", str(self.path)]
         self.log = open(self.path.with_suffix(".log"), "wb")
         try:
-            self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=self.log, stderr=self.log)
+            self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=self.log, stderr=self.log,
+                                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except Exception:
             self.log.close()
             self.log = None

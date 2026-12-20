@@ -11,6 +11,7 @@ from PySide6.QtGui import QColor, QImage, QPainter, QPen, QRadialGradient
 
 from ..media import FFMPEG, local_path, probe
 from ..moments import publish
+from ..processes import start_tool
 from .art import gradient, poly
 
 SKIES = [
@@ -145,7 +146,7 @@ def create_sample(home, controls):
             "aac",
             str(temp),
         ]
-        with subprocess.Popen(args, stdin=subprocess.PIPE, stderr=log) as proc:
+        with start_tool(args, stdin=subprocess.PIPE, stderr=log) as proc:
             try:
                 for i in range(288):
                     if controls.stop.is_set():

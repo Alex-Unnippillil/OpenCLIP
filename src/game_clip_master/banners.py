@@ -1,10 +1,11 @@
 """Local OCR for on-screen announcements. No screen data is sent to a service."""
 
 import asyncio
-import subprocess
 import sys
 
 from PIL import Image, ImageOps
+
+from .processes import run_tool
 
 
 def banner(rgb):
@@ -58,7 +59,7 @@ def read(rgb):
 
     stream = BytesIO()
     image.save(stream, "PNG")
-    result = subprocess.run(
+    result = run_tool(
         ["tesseract", "stdin", "stdout", "--psm", "11"],
         input=stream.getvalue(),
         capture_output=True,

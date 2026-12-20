@@ -32,6 +32,9 @@ PATHS = {
     "folder": "M2 5h8l2 3h10l-2 12H3z",
     "timer": "M12 5a8 8 0 1 1-.01 0M9 2h6M12 8v5l3 1",
     "dot": "M12 6a6 6 0 1 1-.01 0",
+    "recording": "M12 2a10 10 0 1 1-.01 0M12 6a6 6 0 1 1-.01 0M12 8a4 4 0 1 1-.01 0",
+    "tray": "M4 18h16v3H4zM12 3v11m-5-5 5 5 5-5",
+    "replay": "M3 11a9 9 0 1 1 3 8M3 4v7h7M12 8v5l3 2",
     "undo": "M9 4 3 10l6 6M3 10h11a6 6 0 0 1 6 6v3",
     "redo": "m15 4 6 6-6 6M21 10H10a6 6 0 0 0-6 6v3",
     "plus": "M12 4v16M4 12h16",
@@ -199,7 +202,8 @@ class Hero(QFrame):
         p.fillRect(self.rect(), QColor("#181f35"))
         p.save()
         scale = self.height() / 240
-        p.translate(self.width() - 1000 * scale, 0)
+        # Snap the left edge to a device pixel so the gradient has no seam.
+        p.translate(round(self.width() - 1000 * scale), 0)
         p.scale(scale, scale)
         landscape(p)
         p.restore()

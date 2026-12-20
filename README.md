@@ -6,7 +6,9 @@ Open the installer and launch **Game Clip Master** from Start. Python and the de
 
 Independent, local-first Windows gaming and AI video workstation. Not affiliated with Lenovo or OpenCLIP maintainers. No proprietary Lenovo files, models or assets are redistributed.
 
-![Game Clip Master 0.10 editing the built-in Skyline flight sequence](docs/screens/editor.png)
+![Game Clip Master 0.11 with auto capture, instant replay and manual recording](docs/screens/capture.png)
+
+**Playing League of Legends?** Choose **Enable auto capture** and confirm. Leave **Minimize on start** checked. The tray icon waits for the focused game window. Press **Ctrl+Alt+F8** to mark a play. Right-click the tray icon to **Stop capture**, then click the icon to review your clips. [Background recording and troubleshooting](docs/windows.md#record-in-the-background).
 
 **Keep the last play.** Open [Capture → OBS Replay](docs/obs.md) and use your OBS save hotkey. Pick the replays you want and choose **Edit selected**. Use [AI reel](docs/editor.md#build-a-highlight-reel) to pick moments across those clips and set a 15, 30 or 60-second limit. [AI finish](docs/editor.md#finish-highlights) helps choose a thumbnail, write the title and description and set transitions.
 
@@ -35,6 +37,8 @@ The offline kit includes Qt playback, capture, OpenVINO, diagnostic wheels and t
 Double-click **Game-Clip-Master.cmd** or run `.\.venv-gcm\Scripts\gcm.exe desktop`.
 
 ### Choose an editing workflow
+
+![Editing the built-in Skyline flight sequence](docs/screens/editor.png)
 
 | Goal | Where to start |
 | --- | --- |
@@ -65,7 +69,7 @@ Double-click **Game-Clip-Master.cmd** or run `.\.venv-gcm\Scripts\gcm.exe deskto
 1. Choose **Import video → Edit full recording**. In **Editor**, enter in and out points in seconds, press **Apply**, pick a style and export a new MP4. The original stays in place. Select **Save a copy** for an editable timeline.
 2. Open **Game events** and choose your game and events. **Customize** lets you match a specific executable, change text cues or opt into League's local player scores. See [all ten game profiles and their limits](docs/compatibility.md). These presets need live gameplay validation.
 3. Choose **Capture → Enable auto capture** and switch to a checked game. Automatic highlights use the focused game window. **Ctrl+Alt+F8** marks a moment. Switching away finalizes that session. Press **Stop** to disarm. The latest session with clips opens in the editor. Earlier sessions stay in **Clip library**.
-4. For a continuous recording, press **Record** under **Manual recording**. This records the entire selected monitor until stopped or the time limit is reached. Audio starts off. Confirm the optional input under **Settings** before recording.
+4. For a continuous recording, press **Record** at the top of **Capture**. This records the entire selected monitor until stopped or the time limit is reached. Audio starts off. Confirm the optional input under **Settings** before recording.
 
 The native Qt desktop works without a model download. Its default detector reads visible announcements with local Windows OCR. For the classic Tk controls use **System → Advanced tools** or `gcm.exe desktop --classic`.
 

@@ -12,10 +12,11 @@ import numpy as np
 from .buffer.encoder import negotiate
 from .capture import resize
 from .capture.audio import AudioTrack
-from .controls import shortcut
+from .capture.windows import Live
 from .editor import save
 from .highlights import Detector, select
 from .media import FFMPEG, probe, run
+from .processes import start_tool
 
 
 def add_media(store, path, label, source=None, fps=30):
@@ -69,13 +70,14 @@ def record(store, source, controls, width, fps, max_seconds, device=None, *, pre
         raise ValueError("Check recording duration and quality")
     if device is not None and device < 0:
         raise ValueError("Select an explicit input device")
+    if isinstance(source, Live):
+        source.prepare(controls.stop, width)
     store.start("Manual recording")
     video = store.folder / "recording.mkv"
     sound = store.folder / "input.wav"
     options = preferences or {}
     detector = Detector(options["sensitivity"]) if options.get("auto_moments") else None
     repeated = 0
-    shortcut_failed = False
     count = 0
     track = None
     with ExitStack() as stack:
@@ -87,11 +89,9 @@ def record(store, source, controls, width, fps, max_seconds, device=None, *, pre
         width = min(w, width) // 2 * 2
         height = max(2, round(h * width / w / 2) * 2)
         codec, flags = negotiate(options.get("capture_encoder", "auto"), width, height, fps)
-        try:
-            pressed = stack.enter_context(shortcut(bool(detector and options.get("hotkey"))))
-        except (RuntimeError, OSError):
-            shortcut_failed = True
-            pressed = stack.enter_context(shortcut(False))
+        pressed, shortcut_failed = controls.open_shortcut(
+            stack, bool(detector and options.get("hotkey"))
+        )
         errors = stack.enter_context(TemporaryFile())
         args = [
             *FFMPEG,
@@ -109,7 +109,7 @@ def record(store, source, controls, width, fps, max_seconds, device=None, *, pre
             *flags,
             str(video),
         ]
-        proc = subprocess.Popen(
+        proc = start_tool(
             args,
             stdin=subprocess.PIPE,
             stderr=errors,

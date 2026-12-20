@@ -1,10 +1,10 @@
 """Non-destructive review of ordered local edits, independent of the GUI."""
 
-import subprocess
 from collections import deque
 from pathlib import Path
 
 from ..media import FFMPEG, LOCAL, local_path
+from ..processes import run_tool
 from ..styles import grade
 from . import load, save, validate
 from .mixer import resolve_mix
@@ -151,7 +151,7 @@ def preview(clip, style="Auto", ratio=None, portrait="crop", *, cover=False):
     filters = framing(
         ratio or "16:9", 720 if cover else 360 if ratio else 180, portrait, clip, still=True
     )
-    result = subprocess.run(
+    result = run_tool(
         [
             *FFMPEG,
             *LOCAL,

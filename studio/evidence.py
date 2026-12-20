@@ -69,7 +69,7 @@ def audio_track(path,total):
         return np.zeros(0,dtype=np.float32)
     result=subprocess.run([core.tool("ffmpeg"),"-v","error","-nostdin","-i",str(path),
         "-map","0:a:0","-t",str(total),"-ac","1","-ar","8000","-f","s16le","pipe:1"],
-        capture_output=True,timeout=600)
+        capture_output=True,timeout=600,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
     if result.returncode:
         raise RuntimeError("Audio analysis failed: "+result.stderr.decode(errors="replace")[-500:])
     return rms_novelty(np.frombuffer(result.stdout,dtype="<i2"))

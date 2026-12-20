@@ -4,6 +4,8 @@ import re
 import subprocess
 import sys
 
+from .processes import run_tool
+
 
 def intel_npu_driver():
     if sys.platform != "win32":
@@ -17,7 +19,7 @@ def intel_npu_driver():
         "Select-Object -First 1 DeviceName,DriverVersion | ConvertTo-Json -Compress"
     )
     try:
-        data = subprocess.run(
+        data = run_tool(
             [shell, "-NoProfile", "-NonInteractive", "-Command", query],
             capture_output=True,
             text=True,
@@ -32,7 +34,7 @@ def intel_npu_driver():
 def driver_support():
     """Read the driver's advertised CUDA API level, not the installed toolkit version."""
     try:
-        raw = subprocess.run(
+        raw = run_tool(
             ["nvidia-smi"], timeout=10, capture_output=True, text=True, errors="replace", check=True
         ).stdout
     except (OSError, subprocess.SubprocessError):

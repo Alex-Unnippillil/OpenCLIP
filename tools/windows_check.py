@@ -1,8 +1,34 @@
 """Exercise a new Windows install without opening a real camera, display or microphone."""
 
 import json
+import sys
 import time
+from pathlib import Path
 from types import SimpleNamespace
+
+
+def check_console():
+    """Ask a real console child of the installed pythonw process about its window."""
+    if sys.platform != "win32":
+        return None
+    from game_clip_master.processes import run_tool
+
+    result = run_tool(
+        [
+            Path(sys.base_prefix) / "python.exe",
+            "-I",
+            "-c",
+            "import ctypes as c; k=c.windll.kernel32; k.GetConsoleWindow.restype=c.c_void_p; "
+            "print(c.windll.user32.IsWindowVisible(c.c_void_p(k.GetConsoleWindow())))",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    if result.stdout.strip() != "0":
+        raise RuntimeError("Background child opened a visible console")
+    return False
 
 
 def exercise(app, window, folder, startup):
@@ -19,6 +45,7 @@ def exercise(app, window, folder, startup):
     if not window.isVisible():
         raise RuntimeError("Desktop did not become visible")
     shown = time.perf_counter() - startup
+    console_visible = check_console()
 
     def frames():
         pixels = np.zeros((180, 320, 3), np.uint8)
@@ -43,7 +70,37 @@ def exercise(app, window, folder, startup):
                 "moment_count": 5,
             },
         )
+    # Exercise the installed background path and stream-copy save. Use a
+    # synthetic source and a manual mark, never the runner's desktop.
+    from game_clip_master.pipeline import Session, Settings
+
+    def replay():
+        with Store(folder) as store:
+            session = Session(
+                store,
+                None,
+                Settings(1, 0.25, 3, 24, marks=(1.5,)),
+                window.controls,
+                keep_events=True,
+            )
+            return session.live(SimpleNamespace(frames=frames), None, 24, "libx264", replay=True)
+
+    window.run("Replay", replay, window.ready)
+    limit = time.monotonic() + 30
+    while window.task:
+        app.processEvents()
+        if time.monotonic() > limit:
+            raise TimeoutError("Replay did not finish")
+        time.sleep(0.025)
+    if window.isVisible() and not window.isMinimized():
+        raise RuntimeError("Replay restored the desktop without user input")
+    if not window.pending_review or window.pending_review["events"] != 1:
+        raise RuntimeError(window.status.text())
+    window.tray.open_action.trigger()
+    app.processEvents()
     lib = window.library
+    if window.pending_review or not lib.timeline:
+        raise RuntimeError("Tray could not restore the saved replay")
     if not lib.load(rec["edl"]):
         raise RuntimeError(window.status.text())
     tools = CutTools(lib)
@@ -71,6 +128,8 @@ def exercise(app, window, folder, startup):
         raise RuntimeError("Export duration or codec mismatch")
     result = dict(
         startup_seconds=round(shown, 3),
+        console_visible=console_visible,
+        background_replay=True,
         recorded=rec["captured_seconds"],
         samples=rec["samples"],
         export_seconds=media.duration,

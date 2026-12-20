@@ -2,14 +2,13 @@
 
 import copy
 import json
-import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from queue import Empty, SimpleQueue
 from time import perf_counter
 
-from PySide6.QtCore import QSize, QTimer
+from PySide6.QtCore import QEvent, QSize, QTimer
 from PySide6.QtGui import QFont, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QBoxLayout,
@@ -21,7 +20,6 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QStackedWidget,
-    QSystemTrayIcon,
     QWidget,
 )
 
@@ -30,6 +28,7 @@ from ..capture.windows import DXCam, WindowsCapture
 from ..controls import Controls
 from ..games import GAMES
 from ..highlights import COUNTS, LENGTHS, LEVELS, scan
+from ..processes import start_tool
 from ..recording import add_media, record
 from ..storage import Store
 from ..styles import STYLES
@@ -46,6 +45,7 @@ from ..workbench import (
 )
 from .appearance import COLORS, Customize, apply_workspace
 from .art import MINT, Hero, StyleTile, icon
+from .background import CAPTURES, CaptureTray
 from .diagnostics import DebugPanel, Diagnostics
 from .imports import VIDEOS, find_highlights, legion_dialog
 from .library import Library
@@ -53,7 +53,7 @@ from .obs import ObsPanel
 from .widgets import box, button, check, choice, glyph, page, panel, row, text
 
 PAGES = {
-    "Capture": "Record full sessions or save just the moments that matter.",
+    "Capture": "Save the play or record the full session.",
     "Game events": "Choose the games to watch and the events to keep.",
     "Clip library": "Browse local clips and recordings. Original files stay in place.",
     "Editor": "Trim, arrange and export a new video without changing the original.",
@@ -76,7 +76,7 @@ def clock(seconds):
 
 
 class Window(QMainWindow):
-    version = "0.10.2"
+    version = "0.11.0"
 
     def __init__(self, home, *, safe=False):
         super().__init__()
@@ -113,10 +113,8 @@ class Window(QMainWindow):
         self.stats_timer.timeout.connect(self.show_stats)
         self.debug_shortcut = QShortcut(QKeySequence("Ctrl+Shift+D"), self)
         self.debug_shortcut.activated.connect(self.debug)
-        self.tray = QSystemTrayIcon(self.windowIcon(), self)
-        self.tray.setToolTip("Game Clip Master")
-        if QSystemTrayIcon.isSystemTrayAvailable():
-            self.tray.show()
+        self.pending_review = None
+        self.tray = CaptureTray(self)
         root = QWidget()
         self.setCentralWidget(root)
         full = box(root, horizontal=True, gap=0)
@@ -288,12 +286,27 @@ class Window(QMainWindow):
         return True
 
     def describe(self):
-        games = self.values["games"]
-        count = sum(x["enabled"] for x in games.values())
-        hits = sum(len(x["events"]) for x in games.values() if x["enabled"])
-        self.summary.setText(
-            f"{count} game{'s' if count != 1 else ''} enabled    /    {hits} event{'s' if hits != 1 else ''}    /    {self.values['seconds']} sec clips"
+        games = [
+            GAMES[k].name for k, v in self.values["games"].items() if v["enabled"] and v["events"]
+        ]
+        self.target = games[0] if len(games) == 1 else f"{len(games)} enabled games"
+        self.game_target.setText(self.target if games else "Select a game in Game events")
+        self.game_target.setToolTip(", ".join(games))
+        if not self.busy:
+            self.state.setText("READY")
+            self.capture_title.setText("Capture highlights")
+            self.summary.setText(
+                f"{self.target}    ·    {self.values['seconds']} sec clips"
+                if games
+                else "Choose a game in Game events to start auto capture."
+            )
+        audio = self.values["input_id"]
+        self.device_line.setText(
+            f"{SCREEN_SOURCES[self.values['screen_source']]}    ·    Monitor {self.values['monitor']}    ·    "
+            + ("Audio off" if audio is None else f"Input {audio}")
         )
+        shortcut = self.values["hotkey"] and self.values["auto_moments"]
+        self.mark_hint.setText("Ctrl+Alt+F8 to mark" if shortcut else "Shortcut off")
         name = Path(self.values["folder"]).name or self.values["folder"]
         self.folder.setText(name if len(name) <= 18 else name[:16] + "…")
         self.folder.setToolTip(self.values["folder"])
@@ -319,59 +332,63 @@ class Window(QMainWindow):
 
     def capture_page(self, layout):
         self.hero = hero = Hero()
-        hero.setMinimumHeight(186)
+        layout.setSpacing(10)
         layout.addWidget(hero)
-        left = box(hero, pad=24, gap=9)
-        bar = row(left, 6)
-        glyph(bar, "bolt", MINT, 16)
-        self.state = text(bar, "STANDBY", "mint")
+        hero.setMinimumHeight(171)
+        left = box(hero, pad=20, gap=7)
+        bar = row(left, 9)
+        glyph(bar, "dot", MINT, 16)
+        self.state = text(bar, "READY", "mint")
+        self.elapsed = text(bar, "00:00:00", "timecode")
+        self.elapsed.hide()
         bar.addStretch()
-        self.events_link = button(
-            bar, "Game events", lambda: self.show_page("Game events"), "compact"
-        )
-        self.demo_button = button(bar, "Try demo", self.demo, "compact")
-        text(left, "Capture highlights", "hero")
+        self.stash_button = button(bar, "Run in background", self.tray.stash, "compact", "tray")
+        self.stash_button.hide()
+        self.capture_title = text(left, "Capture highlights", "hero")
         self.summary = text(left, "", "sub", True)
         left.addSpacing(6)
-        bar = row(left)
-        self.capture_actions = bar
-        self.obs_button = button(bar, " OBS Replay", lambda: self.obs.setup(), "primary", "play")
-        self.obs_button.setToolTip("Use the native OBS Studio encoder and audio tracks")
-        self.locked.append(self.obs_button)
-        self.arm = button(bar, " Enable auto capture", self.toggle_auto)
-        self.replay = button(bar, "Instant replay", self.start_replay)
+        self.capture_actions = bar = row(left, 9)
+        self.arm = button(bar, " Enable auto capture", self.toggle_auto, "primary", "bolt")
+        self.arm.setToolTip(
+            "Save highlights from enabled games only while the game window is focused"
+        )
+        self.replay = button(bar, " Instant replay", self.start_replay, "", "replay")
         self.replay.setToolTip(
             "Keep only marked moments, activity or prompt matches from the selected monitor"
         )
-        self.locked.append(self.replay)
-        self.demo_button.setToolTip(
-            "Create an original 12-second sample with audio. No recording required."
-        )
-        self.locked.append(self.demo_button)
+        self.record = button(bar, " Record", self.toggle_manual, "record", "dot")
+        self.record.setToolTip("Record the selected monitor until you stop or reach the time limit")
         bar.addStretch()
         self.obs = ObsPanel(self, layout)
-        styles = panel(layout, pad=17, gap=10)
-        self.style_panel = styles.parentWidget()
-        bar = row(styles)
-        text(bar, "Clip style", "headline")
-        bar.addStretch()
-        text(bar, "Applied on export", "small")
-        bar = row(styles, 8)
-        self.tiles = {}
-        for name in STYLES:
-            tile = StyleTile(name, self.play_style)
-            tile.setChecked(name == self.values["style"])
-            bar.addWidget(tile, 1)
-            self.tiles[name] = tile
         self.local_panels = QWidget()
         layout.addWidget(self.local_panels)
-        group = box(self.local_panels, horizontal=True, gap=16)
-        self.capture_columns = group
-        auto = panel(group, pad=18, gap=13)
+        local = box(self.local_panels, gap=10)
+        bar = row(local, 8)
+        self.minimize_capture = check(
+            bar,
+            "Minimize on start",
+            self.values["minimize_capture"],
+            lambda v: self.update_pref("minimize_capture", v),
+        )
+        self.minimize_capture.setToolTip(
+            "Send capture to the system tray, or minimize to the taskbar when no tray is available"
+        )
+        bar.addStretch()
+        self.obs_button = button(bar, " OBS Replay", lambda: self.obs.setup(), "compact", "play")
+        self.obs_button.setToolTip("Use the native OBS Studio encoder and audio tracks")
+        self.demo_button = button(bar, "Try demo", self.demo, "compact")
+        self.demo_button.setToolTip("Create a 12-second sample with audio without recording.")
+        self.locked.extend([self.obs_button, self.replay, self.demo_button, self.minimize_capture])
+        self.capture_columns = group = row(local, 14)
+        auto = panel(group, pad=15, gap=8)
         head = row(auto)
-        glyph(head, "timer")
-        text(head, "Highlight settings", "headline")
+        glyph(head, "Game events", self.accent)
+        text(head, "Auto highlights", "headline")
         head.addStretch()
+        self.events_link = button(
+            head, "Game events", lambda: self.show_page("Game events"), "ghost"
+        )
+        self.game_target = text(auto, "", "sub", True)
         self.option(auto, "Quality", "quality", QUALITY.keys())
         self.option(auto, "Clip length", "seconds", {s: f"{s} seconds" for s in DURATIONS})
         self.locked.append(
@@ -388,11 +405,13 @@ class Window(QMainWindow):
         self.folder.setMaximumWidth(165)
         bar.addStretch()
         self.locked.append(button(bar, "Change", self.change_folder, "ghost"))
-        manual = panel(group, pad=18, gap=13)
+        manual = panel(group, pad=15, gap=8)
         head = row(manual)
-        glyph(head, "dot", "#fc8d9b")
-        text(head, "Manual recording", "headline")
+        glyph(head, "recording", "#ff8096")
+        text(head, "Full recording", "headline")
         head.addStretch()
+        self.locked.append(button(head, "Devices", lambda: self.show_page("Settings"), "ghost"))
+        self.device_line = text(manual, "", "sub", True)
         self.option(manual, "Quality", "manual_quality", QUALITY.keys())
         self.option(manual, "Time limit", "minutes", {m: f"{m} minutes" for m in LIMITS})
         self.auto_moments = check(
@@ -405,13 +424,25 @@ class Window(QMainWindow):
             "Keep the full video and open an editable selection of action, audio bursts and marks. Tune in Settings."
         )
         self.locked.append(self.auto_moments)
-        manual.addStretch()
-        bar = row(manual)
-        self.elapsed = text(bar, "00:00:00", "clock")
+        bar = row(manual, 6)
+        self.mark_hint = text(bar, "", "small")
         bar.addStretch()
-        self.record = button(bar, " Record", self.toggle_manual, "record", "dot")
+        self.locked.append(button(bar, "Test capture", self.test_capture, "ghost"))
         group.setStretch(0, 1)
         group.setStretch(1, 1)
+        styles = panel(layout, pad=14, gap=8)
+        self.style_panel = styles.parentWidget()
+        bar = row(styles)
+        text(bar, "Clip style", "headline")
+        bar.addStretch()
+        text(bar, "Applied on export", "small")
+        bar = row(styles, 8)
+        self.tiles = {}
+        for name in STYLES:
+            tile = StyleTile(name, self.play_style)
+            tile.setChecked(name == self.values["style"])
+            bar.addWidget(tile, 1)
+            self.tiles[name] = tile
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -881,7 +912,7 @@ class Window(QMainWindow):
         )
 
     def advanced(self):
-        subprocess.Popen(
+        start_tool(
             [
                 sys.executable,
                 "-m",
@@ -1008,8 +1039,23 @@ class Window(QMainWindow):
             message += " Ctrl+Alt+F8 was unavailable."
         self.status.setText(message)
 
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.WindowStateChange and not self.isMinimized():
+            QTimer.singleShot(0, self.review_pending)
+
+    def review_pending(self):
+        if self.pending_review and self.isVisible() and not self.isMinimized() and not self.busy:
+            result, self.pending_review = self.pending_review, None
+            self.ready(result)
+
     def ready(self, result):
         if result.get("edl"):
+            if not self.isVisible() or self.isMinimized():
+                # Never decode thumbnails or foreground the editor during a game.
+                self.pending_review = result
+                self.status.setText("Saved locally. Restore the window to review.")
+                return
             count = result["events"]
             self.status.setText(f"{count} clip{'s' if count != 1 else ''} ready for review")
             if self.library.load(result["edl"]) and "suggestions" in result:
@@ -1020,6 +1066,8 @@ class Window(QMainWindow):
             )
 
     def confirm(self, message):
+        if self.values["minimize_capture"]:
+            message += "\n\nUse the system tray icon to stop or reopen Game Clip Master. If no tray is available, use the taskbar."
         audio = self.values["input_id"]
         message += "\n\n" + (
             "Audio is off." if audio is None else f"Audio input {audio} will also be recorded."
@@ -1032,8 +1080,11 @@ class Window(QMainWindow):
     def toggle_auto(self):
         if self.busy == "Auto":
             self.stop()
+        elif not any(v["enabled"] and v["events"] for v in self.values["games"].values()):
+            self.show_page("Game events")
+            self.status.setText("Enable a game and choose at least one event first.")
         elif self.confirm(
-            "Watch enabled games until you stop or close the app? Only the focused game window will be recorded. Switching away finishes the current session."
+            "Watch enabled games until you stop? Only the focused game window will be recorded. Switching away finishes the current session."
         ):
             values = self.values
             self.last_game_session = None
@@ -1142,7 +1193,7 @@ class Window(QMainWindow):
                 ),
                 finished,
             )
-            self.state.setText(f"REPLAY   /   MONITOR {monitor}")
+            self.state.setText("INSTANT REPLAY")
 
     def toggle_manual(self):
         if self.busy == "Manual":
@@ -1186,6 +1237,9 @@ class Window(QMainWindow):
         self.controls = Controls(lambda t, s, n: self.messages.put(("progress", (t, s, n))))
         self.status.setText(f"{name} starting…")
         self.callback = done
+        if name in CAPTURES and self.values["minimize_capture"]:
+            # Hide before the first monitor frame can be acquired.
+            self.tray.stash()
         self.task = self.executor.submit(work)
         self.set_busy()
         self.timer.start(90)
@@ -1199,7 +1253,7 @@ class Window(QMainWindow):
         self.events_link.setDisabled(bool(self.busy))
         self.record.setEnabled(self.busy in ("", "Manual"))
         self.arm.setEnabled(self.busy in ("", "Auto"))
-        self.arm.setText(" Disable auto capture" if self.busy == "Auto" else " Enable auto capture")
+        self.arm.setText(" Stop auto capture" if self.busy == "Auto" else " Enable auto capture")
         self.record.setText(" Stop" if self.busy == "Manual" else " Record")
         self.save_replay.setText("Mark moment" if self.busy == "Manual" else "Save moment")
         self.save_replay.setVisible(
@@ -1226,17 +1280,66 @@ class Window(QMainWindow):
         )
         self.finish_button.setText("Pause film" if self.busy == "Film" else "Stop")
         self.finish_button.setEnabled(True)
-        if not self.busy:
-            self.state.setText("STANDBY")
-            self.elapsed.setText("00:00:00")
+        self.stash_button.setVisible(self.busy in CAPTURES)
+        self.elapsed.setVisible(self.busy in ("Manual", "Replay"))
+        self.elapsed.setText("00:00:00")
+        if self.busy in CAPTURES:
+            title = {"Manual": "Recording", "Replay": "Instant replay", "Auto": "Auto capture"}[
+                self.busy
+            ]
+            self.capture_title.setText(title)
+            self.state.setText("STARTING")
+            self.summary.setText(self.target if self.busy == "Auto" else self.device_line.text())
+            self.tray.refresh(title + " starting", "watch")
+        else:
+            self.tray.refresh()
+            if not self.busy:
+                self.describe()
         self.obs.update()
 
     def stop(self):
+        if not self.task:
+            return
         self.controls.stop.set()
+        if self.busy in CAPTURES:
+            self.tray.refresh("Finishing local files", "watch")
+            self.state.setText("STOPPING")
+            self.record.setEnabled(False)
+            self.arm.setEnabled(False)
         self.save_replay.setEnabled(False)
         self.finish_button.setEnabled(False)
         self.status.setText(
             "Stopping…" if self.busy == "Window check" else "Finishing local files…"
+        )
+
+    def capture_progress(self, seconds, events):
+        metrics = self.controls.metrics
+        encoder = metrics.get("encoder", "")
+        label = {
+            "h264_nvenc": "NVIDIA NVENC",
+            "h264_qsv": "Intel QSV",
+            "h264_amf": "AMD AMF",
+            "libx264": "CPU",
+        }.get(encoder, encoder)
+        failed = metrics.get("shortcut_failed")
+        buffering = self.busy == "Replay"
+        mode = "Buffering" if buffering else "Recording"
+        self.state.setText(mode.upper())
+        elapsed = clock(seconds)
+        self.elapsed.show()
+        self.elapsed.setText(elapsed)
+        quality = self.values["manual_quality" if self.busy == "Manual" else "quality"]
+        self.summary.setText(f"{quality}    ·    {label}    ·    {events} marked")
+        hint = "Ctrl+Alt+F8 to mark" if self.values["hotkey"] else "Shortcut off"
+        if self.busy == "Manual" and not self.values["auto_moments"]:
+            hint = "Saving the full recording"
+        if failed:
+            hint = "Ctrl+Alt+F8 unavailable. Use the on-screen button."
+        self.status.setText(f"{mode}   ·   {elapsed}   ·   {hint}")
+        self.tray.refresh(
+            f"{mode}  {elapsed}  ·  {events} marked"
+            + ("  ·  Shortcut unavailable" if failed else ""),
+            "live",
         )
 
     def poll(self):
@@ -1268,24 +1371,9 @@ class Window(QMainWindow):
                     continue
                 if self.busy == "Film":
                     continue
-                if self.busy == "Manual":
-                    self.elapsed.setText(clock(seconds))
+                if self.busy in CAPTURES:
                     if not self.controls.stop.is_set():
-                        self.status.setText(
-                            f"Recording   ·   {clock(seconds)}"
-                            + (
-                                f"   ·   {events} marked   ·   Auto highlights on"
-                                if self.values["auto_moments"]
-                                else ""
-                            )
-                        )
-                    continue
-                if self.busy == "Replay":
-                    if not self.controls.stop.is_set():
-                        hint = "Ctrl+Alt+F8" if self.values["hotkey"] else "Shortcut off"
-                        self.status.setText(
-                            f"Buffering   ·   {clock(seconds)}   ·   {events} clips   ·   {hint}"
-                        )
+                        self.capture_progress(seconds, events)
                     continue
                 if self.busy == "Draft export" and not self.controls.stop.is_set():
                     self.status.setText(
@@ -1313,11 +1401,20 @@ class Window(QMainWindow):
                     self.library.refresh()
             elif key == "waiting":
                 self.save_replay.hide()
-                self.state.setText("WAITING FOR GAME")
-                self.status.setText("Switch to an enabled game. No window is being recorded.")
+                self.state.setText("AUTO CAPTURE")
+                self.elapsed.hide()
+                self.capture_title.setText("Waiting for game")
+                self.summary.setText(self.target + "    ·    No recording in progress")
+                self.status.setText(
+                    "Switch to the game window. The launcher and lobby stay private."
+                )
+                self.tray.refresh("Waiting for " + self.target, "watch")
             else:
                 self.save_replay.setVisible(self.busy == "Auto" and key == "recording")
-                self.state.setText(f"{key.upper()}   /   {value}")
+                self.state.setText("PREPARING" if key == "loading" else "GAME WINDOW")
+                self.capture_title.setText(value)
+                self.summary.setText("Preparing game capture…")
+                self.tray.refresh(f"Preparing {value}", "watch")
         if not self.task.done():
             return
         self.timer.stop()
@@ -1330,6 +1427,10 @@ class Window(QMainWindow):
             result = task.result()
             self.callback(result)
             self.diagnostics.record(operation, result)
+            if operation in CAPTURES:
+                self.tray.refresh(
+                    "Saved · Open to review" if self.pending_review else "Capture stopped"
+                )
         except Exception as exc:
             self.diagnostics.record(operation, self.controls.metrics, error=exc)
             if (
@@ -1342,6 +1443,8 @@ class Window(QMainWindow):
             else:
                 self.status.setText(str(exc)[:175])
             self.log.setPlainText(str(exc))
+            if operation in CAPTURES and not isinstance(exc, InterruptedError):
+                self.tray.refresh("Capture stopped · Open for details", "warning")
 
     def closeEvent(self, event):
         if self.task is not None:

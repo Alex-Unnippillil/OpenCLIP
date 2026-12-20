@@ -9,13 +9,14 @@ import io
 import json
 import os
 import re
-import subprocess
 import tempfile
 import tomllib
 import urllib.request
 import zipfile
 from pathlib import Path
 from uuid import uuid4
+
+from .processes import run_tool
 
 REPO = "Alex-Unnippillil/OpenCLIP"
 API = "https://api.github.com/repos/" + REPO
@@ -180,7 +181,7 @@ def requirements(folder):
 
 
 def smoke(root, candidate):
-    subprocess.run(
+    run_tool(
         [
             root / ".venv-gcm" / "Scripts" / "python.exe",
             "-I",
@@ -192,7 +193,6 @@ def smoke(root, candidate):
         timeout=90,
         check=True,
         capture_output=True,
-        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
 
 
