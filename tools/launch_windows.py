@@ -6,9 +6,53 @@ import os
 import re
 import subprocess
 import sys
+import time
+import traceback
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+def desktop():
+    start = time.perf_counter()
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QApplication, QLabel
+
+    app = QApplication.instance() or QApplication([])
+    app.setApplicationName("Game Clip Master")
+    splash = QLabel("Game Clip Master     /     Opening your workspace…")
+    splash.setWindowFlags(Qt.WindowType.SplashScreen)
+    splash.setStyleSheet("background:#111927;color:#74e5cf;font-size:16px;padding:32px;")
+    splash.show()
+    app.processEvents()
+    from game_clip_master.cli import HOME
+    from game_clip_master.ui.main import Window
+
+    safe = "--safe" in sys.argv
+    if "--smoke" in sys.argv:
+        import runpy
+
+        with TemporaryDirectory() as temp:
+            folder = Path(temp)
+            window = Window(folder)
+            window.show()
+            splash.close()
+            check = runpy.run_path(str(ROOT / "tools" / "windows_check.py"))["exercise"]
+            result = check(app, window, folder, start)
+            (ROOT / "smoke.json").write_text(result, encoding="utf8")
+            return 0
+    window = Window(HOME / "Recovery" if safe else HOME)
+    if safe:
+        window.values.update(
+            capture_encoder="libx264", manual_quality="720p · 30 fps", preview_fps=15
+        )
+        window.status.setText(
+            "Safe mode uses a separate library and software capture. Open an existing video to edit it."
+        )
+    window.show()
+    splash.close()
+    return app.exec()
 
 
 def boot():
@@ -16,6 +60,13 @@ def boot():
     os.environ["GCM_MANAGED_HOME"] = str(ROOT)
     os.environ["OPENVINO_TELEMETRY_OPTOUT"] = "1"
     os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
+    safe = "--safe" in sys.argv
+    if safe:
+        os.environ.pop("GCM_MANAGED_HOME", None)
+        os.environ["QT_OPENGL"] = "software"
+        os.environ["QT_QUICK_BACKEND"] = "software"
+    for key in ("QT_PLUGIN_PATH", "QT_QPA_PLATFORM_PLUGIN_PATH", "QML2_IMPORT_PATH"):
+        os.environ.pop(key, None)
     state = ROOT / "active.json"
     checking = "--check" in sys.argv
     if "--restore" in sys.argv:
@@ -24,7 +75,7 @@ def boot():
     active = None
     if checking and len(sys.argv) == 3 and "--restore" not in sys.argv:
         active = Path(sys.argv[2]).resolve()
-    elif state.is_file():
+    elif not safe and state.is_file():
         sha = json.loads(state.read_text("utf-8"))["sha"]
         if not re.fullmatch("[0-9a-f]{40}", sha):
             raise ValueError("Invalid update selection.")
@@ -63,21 +114,38 @@ def boot():
             subprocess.run([name, "-version"], stdout=subprocess.DEVNULL, check=True, timeout=20)
         print("Managed desktop, audio mixer, OpenCV, Studio bridge and media tools verified.")
         return 0
-    from game_clip_master.cli import main
+    # Avoid the CLI error handler. A Start menu process has no visible console.
+    return desktop()
 
-    return main(["desktop"])
 
-
-if __name__ == "__main__":
+def main():
+    log = ROOT / "startup.log"
+    checking = "--check" in sys.argv or "--smoke" in sys.argv
     try:
-        raise SystemExit(boot())
+        if sys.stderr is None:
+            import faulthandler
+
+            sys.stderr = log.open("w", encoding="utf-8", buffering=1)
+            faulthandler.enable(sys.stderr)
+        if sys.stdout is None:
+            sys.stdout = sys.stderr
+        return boot()
     except Exception as exc:
-        if "--check" in sys.argv:
+        if checking:
             raise
+        try:
+            with log.open("a", encoding="utf8") as output:
+                traceback.print_exc(file=output)
+        except OSError:
+            pass
         ctypes.windll.user32.MessageBoxW(
             None,
-            f"{exc}\nOpen Game Clip Master - Restore original from Start to recover.",
+            f"{exc}\n\nOpen Game Clip Master - Safe mode from Start or reinstall.\nStartup details are in {log}",
             "Game Clip Master",
             16,
         )
-        raise SystemExit(1) from exc
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

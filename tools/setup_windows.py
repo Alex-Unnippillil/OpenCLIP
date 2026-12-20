@@ -43,8 +43,8 @@ def install_ffmpeg(root):
         return
     print("Downloading FFmpeg 9.1 from Gyan and verifying its SHA-256...", flush=True)
     folder = root / "bin"
-    folder.mkdir()
-    with tempfile.TemporaryDirectory() as tmp:
+    folder.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=root) as tmp:
         path = Path(tmp) / "ffmpeg.zip"
         with urllib.request.urlopen(FFMPEG_URL, timeout=60) as response, path.open("xb") as stream:
             if not response.geturl().startswith("https://"):
@@ -59,9 +59,11 @@ def install_ffmpeg(root):
             for name in names:
                 with (
                     archive.open(f"ffmpeg-9.1-full_build/bin/{name}") as src,
-                    (folder / name).open("xb") as dest,
+                    (Path(tmp) / name).open("xb") as dest,
                 ):
                     shutil.copyfileobj(src, dest)
+            for name in names:
+                (Path(tmp) / name).replace(folder / name)
 
 
 def install(root):

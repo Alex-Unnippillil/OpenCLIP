@@ -112,3 +112,36 @@ jobs:
           path: ${{ runner.temp }}/GCM-offline/
           compression-level: 0
           if-no-files-found: error
+      - name: Build and launch the Windows installer
+        if: github.repository == 'Alex-Unnippillil/OpenCLIP' && github.event_name == 'push'
+        shell: pwsh
+        run: .\tools\Build-Windows.ps1 -Kit "$env:RUNNER_TEMP\GCM-offline" -Destination "$env:RUNNER_TEMP\WindowsSetup"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.repository == 'Alex-Unnippillil/OpenCLIP' && github.event_name == 'push'
+        with:
+          name: OpenCLIP-Windows-Setup
+          path: ${{ runner.temp }}/WindowsSetup/
+          compression-level: 0
+          if-no-files-found: error
+
+  publish-windows:
+    needs: [cpu, windows]
+    if: github.repository == 'Alex-Unnippillil/OpenCLIP' && github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release Windows ')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Publish verified installer to the repository release page
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name OpenCLIP-Windows-Setup
+          sha256sum --check OpenCLIP-Setup-x64.exe.sha256
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          gh release create "windows-${GITHUB_SHA:0:12}" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Game Clip Master for Windows x64 · ${GITHUB_SHA:0:12}" --latest \
+            --notes "Download OpenCLIP-Setup-x64.exe below. Includes Python and the desktop. Setup needs internet if FFmpeg is missing. The installer is unsigned. Use only on systems where unsigned apps are permitted. The SHA-256 file is provided for integrity checking." \
+            OpenCLIP-Setup-x64.exe OpenCLIP-Setup-x64.exe.sha256

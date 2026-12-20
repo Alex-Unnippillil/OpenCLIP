@@ -170,13 +170,11 @@ def test_restore_original_removes_only_activation_state(tmp_path, monkeypatch):
     monkeypatch.setattr(launcher, "ROOT", tmp_path)
     monkeypatch.setattr(sys, "argv", ["launch_windows.py", "--restore"])
     monkeypatch.setattr(launcher.os, "environ", dict(os.environ))
-    from game_clip_master import cli
-
-    monkeypatch.setattr(cli, "main", lambda args: args)
+    monkeypatch.setattr(launcher, "desktop", lambda: "started")
     (tmp_path / "active.json").write_text("bad json", encoding="utf-8")
     (tmp_path / "automatic").touch()
     (tmp_path / "installed.json").write_text(json.dumps({"sha": BASE}), encoding="utf-8-sig")
-    assert launcher.boot() == ["desktop"]
+    assert launcher.boot() == "started"
     assert not (tmp_path / "automatic").exists()
     assert not (tmp_path / "active.json").exists()
     assert u.selected(tmp_path) == BASE

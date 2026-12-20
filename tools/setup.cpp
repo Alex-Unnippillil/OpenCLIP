@@ -57,10 +57,10 @@ static fs::path python(const fs::path& local) {
     return {};
 }
 
-static void shortcut(const fs::path& path, const fs::path& root, bool restore) {
+static void shortcut(const fs::path& path, const fs::path& root, const wchar_t* option) {
     auto exe = root / L".venv-gcm/Scripts/pythonw.exe";
     wstring args = L"-I " + quote(root / L"tools/launch_windows.py");
-    if (restore) args += L" --restore";
+    args += option;
     IShellLinkW* link = nullptr;
     if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link))))
         throw std::runtime_error("Cannot create shortcut.");
@@ -95,8 +95,9 @@ static int install(int argc, wchar_t** argv) {
     if (!run(py, L"-I " + quote(kit / L"tools/setup_windows.py") + L" " + quote(root)))
         throw std::runtime_error("Installation failed. See the message above.");
     auto menu = smoke ? base : known(FOLDERID_Programs);
-    shortcut(menu / L"Game Clip Master.lnk", root, false);
-    shortcut(menu / L"Game Clip Master - Restore original.lnk", root, true);
+    shortcut(menu / L"Game Clip Master.lnk", root, L"");
+    shortcut(menu / L"Game Clip Master - Restore original.lnk", root, L" --restore");
+    shortcut(menu / L"Game Clip Master - Safe mode.lnk", root, L" --safe");
     if (smoke) {
         if (!fs::is_regular_file(menu / L"Game Clip Master.lnk")) return 3;
         std::cout << "Managed installer and Start menu shortcuts verified." << std::endl;

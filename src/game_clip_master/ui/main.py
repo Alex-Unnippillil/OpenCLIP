@@ -68,7 +68,7 @@ def clock(seconds):
 
 
 class Window(QMainWindow):
-    version = "0.10.0"
+    version = "0.10.1"
 
     def __init__(self, home):
         super().__init__()
