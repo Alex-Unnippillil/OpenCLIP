@@ -318,10 +318,6 @@ class Library:
         self.redo_button.setAccessibleName("Redo")
         self.timeline_button = button(bar, "Timeline", self.toggle_timeline, "compact")
         self.timeline_button.setCheckable(True)
-        self.cut_button = button(bar, "Cut tools", self.cut_tools, "compact")
-        self.cut_button.setToolTip(
-            "Apply rules, search transcripts, save lossless cuts or export a facecam short"
-        )
         self.timeline_button.setToolTip(
             "Show or hide the timeline. Select Auto in Customize to follow window height."
         )
@@ -352,6 +348,10 @@ class Library:
         text(bar, "Sequence", "headline")
         bar.addStretch()
         button(bar, "Add video", self.add_file, "compact", "plus")
+        self.cut_button = button(left, "Cut tools", self.cut_tools, "compact")
+        self.cut_button.setToolTip(
+            "Apply rules, search transcripts, save lossless cuts or export a facecam short"
+        )
         self.list = QListWidget()
         self.list.setMinimumHeight(185)
         self.list.setMinimumWidth(180)

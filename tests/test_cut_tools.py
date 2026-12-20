@@ -154,6 +154,9 @@ def test_desktop_review_and_undo(tmp_path, sample, monkeypatch):
         lib = w.library
         assert lib.load(path)
         assert lib.cut_button.isEnabled()
+        # Native Windows controls are wider. Keep Cut tools independent of
+        # the file toolbar even when the font or button padding grows.
+        lib.cut_button.setMinimumWidth(165)
         for width in (984, 1230, 1536):
             w.resize(width, 700)
             QTest.qWait(90)

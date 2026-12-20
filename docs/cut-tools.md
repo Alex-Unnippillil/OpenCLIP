@@ -1,6 +1,6 @@
 # Cut tools
 
-Import a video or load an edit, then select **Cut tools** in the Editor. Each tool works on the current cuts. To scan an entire recording, start from an untrimmed import. The original media stays in place.
+Import a video or load an edit, then select **Cut tools** above the cut list in the Editor. Each tool works on the current cuts. To scan an entire recording, start from an untrimmed import. The original media stays in place.
 
 ![Build cuts using microphone activity, motion and a Victory event](screens/cut-tools.png)
 
