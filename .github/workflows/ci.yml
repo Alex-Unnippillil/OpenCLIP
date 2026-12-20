@@ -95,6 +95,17 @@ jobs:
               & $gcm render-edl $plan.edl test-cut.mp4 --short-side 72 --home data
               if ($LASTEXITCODE -or !(Test-Path test-cut.mp4)) { throw 'Installed render failed' }
           } finally { Pop-Location }
+      - name: Verify the installed kit contains a native x64 installer and a build receipt
+        shell: pwsh
+        run: |
+          $kit = Join-Path $env:RUNNER_TEMP 'GCM-offline'
+          $receipt = Get-Content -Raw (Join-Path $kit 'build.json') | ConvertFrom-Json
+          if ($env:GITHUB_REPOSITORY -eq 'Alex-Unnippillil/OpenCLIP' -and $receipt.sha -ne $env:GITHUB_SHA) { throw 'Wrong build receipt' }
+          $exe = [IO.File]::ReadAllBytes((Join-Path $kit 'Setup.exe'))
+          $offset = [BitConverter]::ToInt32($exe, 60)
+          if ([BitConverter]::ToUInt32($exe, $offset) -ne 0x4550 -or [BitConverter]::ToUInt16($exe, $offset + 4) -ne 0x8664) {
+            throw 'Setup is not a Windows x64 executable'
+          }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Game-Clip-Master-Windows-x64-Python312
