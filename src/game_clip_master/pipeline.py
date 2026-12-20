@@ -135,6 +135,7 @@ class Session:
         replay=False,
         suggestions=None,
         low_impact=False,
+        visual_delay=None,
     ):
         if duration is not None and (not math.isfinite(duration) or duration <= 0):
             raise ValueError("Duration must be positive")
@@ -275,6 +276,7 @@ class Session:
                         self.controls.metrics = dict(
                             encoder=ring.encoder,
                             latest_label=latest_label,
+                            visual_delay_ms=round(visual_delay() * 1000) if visual_delay else 0,
                             shortcut_failed=shortcut_failed,
                             captured_seconds=ring.duration,
                             repeated_frames=repeated,

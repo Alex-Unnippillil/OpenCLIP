@@ -17,6 +17,7 @@ class CaptureTray(QSystemTrayIcon):
         self.menu.addSeparator()
         self.open_action = self.menu.addAction("Open Game Clip Master", self.restore)
         self.mark_action = self.menu.addAction("Save moment", window.mark_replay)
+        self.obs_stop = self.menu.addAction("Stop OBS auto-save", lambda: self.stop_obs())
         self.stop_action = self.menu.addAction("Stop capture", window.stop)
         self.menu.addSeparator()
         self.quit_action = self.menu.addAction("Quit", window.close)
@@ -38,6 +39,10 @@ class CaptureTray(QSystemTrayIcon):
         if reason in (self.ActivationReason.Trigger, self.ActivationReason.DoubleClick):
             self.restore()
 
+    def stop_obs(self):
+        if self.window.obs.watcher:
+            self.window.obs.toggle_auto()
+
     def restore(self):
         w = self.window
         if w.isMinimized():
@@ -57,6 +62,7 @@ class CaptureTray(QSystemTrayIcon):
 
     def refresh(self, message="Ready", phase="idle"):
         w = self.window
+        self.obs_stop.setVisible(bool(getattr(getattr(w, "obs", None), "watcher", None)))
         active = w.busy in CAPTURES
         running = active and not w.controls.stop.is_set()
         self.mark_action.setVisible(

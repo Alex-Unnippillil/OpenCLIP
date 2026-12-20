@@ -217,3 +217,20 @@ def test_match_stall_finalizes_mark_instead_of_replaying_missed_frames(tmp_path)
         )
     assert result["overloaded"] and result["repeated_frames"] == 0
     assert result["events"] == 1 and load(result["edl"])["clips"][0]["label"] == "manual"
+
+
+def test_game_first_paces_expensive_reads_then_recovers():
+    metrics = {"captured_seconds": 1, "repeated_frames": 4}
+    visual = workbench.LiveVisual(None, True, None, lambda: metrics)
+    visual.last_ram_check = 10
+    visual.pace(0.1, 10)
+    assert visual.delay == 1.5
+    metrics.update(captured_seconds=3)
+    visual.pace(0.01, 12)
+    assert visual.delay == 1.5
+    visual.last_ram_check = 19
+    for instant in range(16, 21):
+        visual.pace(0.01, instant)
+    assert visual.delay == 0.48
+    visual.pace(0.9, 22)
+    assert visual.delay == 2

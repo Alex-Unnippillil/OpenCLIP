@@ -111,7 +111,8 @@ class LeagueEvents:
             self.connected = connected
             self.notify("Local scores" if connected else "Visual fallback")
 
-    def score(self, rgb):
+    def changes(self):
+        """Return every enabled player counter change for this poll."""
         now = self.clock()
         if now >= self.next_poll:
             self.next_poll = now + 0.75
@@ -131,9 +132,17 @@ class LeagueEvents:
                     and now - last < 4
                     and all(scores[k] >= previous[k] for k in STATS)
                 ):
-                    for key, event in STATS.items():
-                        if scores[key] > previous[key] and event in self.events:
-                            return 1.0, f"Score · {event}" if self.tag_scores else event
+                    return {
+                        event: scores[key] - previous[key]
+                        for key, event in STATS.items()
+                        if scores[key] > previous[key] and event in self.events
+                    }
+        return {}
+
+    def score(self, rgb):
+        if changes := self.changes():
+            event = next(iter(changes))
+            return 1.0, f"Score · {event}" if self.tag_scores else event
         # Victory still comes from visible cues. Do not mistake another player's
         # on-screen kills for changes to the active player's own scoreboard.
         if self.connected and "Victory" not in self.events:

@@ -5,6 +5,7 @@ import json
 import time
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from uuid import uuid4
 
 from . import banners
 from .buffer.encoder import H264
@@ -188,11 +189,40 @@ def auto_quality(values):
 class LiveVisual:
     """Keep slow model startup and recognition off the capture thread."""
 
-    def __init__(self, load, light, unavailable):
+    def __init__(self, load, light, unavailable, metrics=None):
         self.load, self.light, self.unavailable = load, light, unavailable
+        self.metrics = metrics or (lambda: {})
+        self.last_frames = self.last_time = self.slow_until = 0
+        self.delay = 0.48
+        self.last_ram_check = -10.0
         self.model = None
         self.next_read = 0
         self.last = (0.0, "no match")
+
+    def pace(self, elapsed, now):
+        # Inspect capture progress on the analysis thread. No system checks
+        # in the graphics callback, and no throttling of marks or score polls.
+        metrics = self.metrics()
+        seconds = metrics.get("captured_seconds", 0)
+        repeated = metrics.get("repeated_frames", 0)
+        span = seconds - self.last_time
+        if span >= 1:
+            if (repeated - self.last_frames) / span >= 3:
+                self.slow_until = now + 5
+            self.last_frames, self.last_time = repeated, seconds
+        if now - self.last_ram_check >= 5:
+            self.last_ram_check = now
+            try:
+                import psutil
+
+                if psutil.virtual_memory().available < 1024**3:
+                    self.slow_until = now + 5
+            except (OSError, ImportError):
+                pass
+        # Keep expensive inferences below roughly one quarter of wall time.
+        target = min(2.0, max(1.5 if now < self.slow_until else 0.48, elapsed * 3))
+        self.delay = max(self.delay - 0.25, target)
+        self.next_read = now + self.delay
 
     def score(self, rgb):
         if self.load is None or time.monotonic() < self.next_read:
@@ -200,9 +230,11 @@ class LiveVisual:
         try:
             if self.model is None:
                 self.model = self.load()
+            started = time.monotonic()
             self.last = self.model.score(rgb)
             if self.light:
-                self.next_read = time.monotonic() + 0.48
+                now = time.monotonic()
+                self.pace(now - started, now)
         except Exception as exc:
             # A failed optional detector must not discard pending plays.
             self.model = self.load = None
@@ -261,11 +293,14 @@ def watch(
             identity = (target.handle, target.pid)
             controls.guard = lambda identity=identity: active() == identity
             report("loading", GAMES[key].name)
-            vision = LiveVisual(
+            controls.metrics = {}
+            visual = LiveVisual(
                 lambda game=key: detector(home, values, game),
                 values["auto_light"],
                 lambda error: report("detector_error", error),
+                lambda: controls.metrics,
             )
+            vision = visual
             if key == "league" and values["league_root"]:
                 from .league import LeagueEvents, LiveClient
 
@@ -304,6 +339,9 @@ def watch(
                         hotkey=values["hotkey"],
                         replay=True,
                         low_impact=values["auto_light"],
+                        visual_delay=(lambda visual=visual: visual.delay)
+                        if values["auto_light"]
+                        else None,
                         suggestions=Suggestions(values["sensitivity"], values["seconds"])
                         if values["activity_backup"]
                         else None,
@@ -328,6 +366,25 @@ def watch(
     finally:
         controls.guard = None
     return "Automatic highlights off"
+
+
+def session_review(folder, sessions):
+    """Link consecutive focus intervals without re-encoding or duplicating media."""
+    from .editor import save
+    from .editor.timeline import Timeline
+
+    saved = [s for s in sessions if s.get("events") and s.get("edl")]
+    if len(saved) < 2:
+        return saved[0] if saved else None
+    plan = Timeline(saved[0]["edl"]).plan
+    for session in saved[1:]:
+        plan["clips"].extend(Timeline(session["edl"]).clips)
+    directory = local_path(folder) / "drafts"
+    directory.mkdir(exist_ok=True, parents=True)
+    project = uuid4().hex
+    draft = directory / f"{project}.edl.json"
+    save(draft, plan | {"project": project})
+    return {"events": len(plan["clips"]), "edl": str(draft), "sessions": len(saved)}
 
 
 def replay_session(home, values, controls, source, mode="manual", prompt=""):

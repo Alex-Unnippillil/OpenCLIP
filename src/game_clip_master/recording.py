@@ -19,11 +19,19 @@ from .media import FFMPEG, probe, run
 from .processes import start_tool
 
 
-def add_media(store, path, label, source=None, fps=30):
+def add_media(store, path, label, source=None, fps=30, *, seconds_after=None):
     media = probe(path)
     if not store.session:
         store.start(source or media.path)
-    key = store.event(0, label, 1.0)
+    clip = {"source": str(media.path), "start": 0, "end": media.duration}
+    if seconds_after is not None and 0 <= seconds_after < media.duration:
+        # OBS gives us the file, not a game clock. Approximate the marker
+        # relative to the save request without trimming either end.
+        moment = max(0, media.duration - max(seconds_after, 1 / fps))
+        clip.update(label=label, moment=moment, score=1.0)
+    elif seconds_after is not None:
+        label = "OBS Replay"
+    key = store.event(clip.get("moment", 0), label, 1.0)
     store.attach(key, 0, media.duration, media.path)
     plan = store.folder / "highlights.edl.json"
     save(
@@ -32,10 +40,13 @@ def add_media(store, path, label, source=None, fps=30):
             "project": store.session,
             "aspect_ratio": "16:9",
             "output_fps": fps,
-            "clips": [{"source": str(media.path), "start": 0, "end": media.duration}],
+            "clips": [clip],
         },
     )
-    return {"session": store.session, "edl": str(plan), "events": 1, "output": str(media.path)}
+    result = {"session": store.session, "edl": str(plan), "events": 1, "output": str(media.path)}
+    if "moment" in clip:
+        result["event_label"] = label + "   ·   "
+    return result
 
 
 def check_capture(source, controls, width, fps, encoder):

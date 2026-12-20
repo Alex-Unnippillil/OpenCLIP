@@ -1,5 +1,6 @@
 """OBS Replay Buffer controls, independent of the editing and preview workers."""
 
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -10,11 +11,14 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMessageBox,
     QSpinBox,
 )
 
 from ..capture.obs import ObsLink, import_replay
+from ..capture.score_watch import ReplayQueue, ScoreWatch
 from ..editor.timeline import Timeline
+from ..games import active_window
 from ..highlights import scan
 from ..media import local_path
 from .art import Hero
@@ -26,6 +30,10 @@ class ObsPanel:
         self.app = app
         self.link = None
         self.latest = None
+        self.watcher = self.reading = None
+        self.checks = ThreadPoolExecutor(max_workers=1, thread_name_prefix="obs-scores")
+        self.watch_timer = QTimer(app, interval=250)
+        self.watch_timer.timeout.connect(self.tick)
         self.folder = None
         self.jobs = {}
         self.imports = ThreadPoolExecutor(max_workers=1, thread_name_prefix="replays")
@@ -47,6 +55,21 @@ class ObsPanel:
         self.edit = button(actions, "Edit latest", self.open, "compact")
         actions.addStretch()
         self.note = text(area, "", "small", True)
+        setup = row(area)
+        self.auto = button(setup, "Auto-save League", self.toggle_auto, "compact")
+        self.auto.setToolTip(
+            "Save OBS replays for the selected player score changes during a focused match."
+        )
+        self.delay = QSpinBox()
+        self.delay.setRange(0, 10)
+        self.delay.setValue(4)
+        self.delay.setSuffix(" s")
+        self.delay.setAccessibleName("Seconds after play")
+        setup.addWidget(self.delay)
+        text(setup, "after play", "small")
+        setup.addStretch()
+        self.hide = button(setup, "Minimize", app.tray.stash, "compact")
+        self.watch_status = text(area, "", "small", True)
         recent = panel(layout, 16, 9)
         self.shelf = recent.parentWidget()
         self.shelf.hide()
@@ -149,6 +172,7 @@ class ObsPanel:
     def connect(self, port, password, directory):
         self.folder = local_path(local_path(directory).resolve(strict=True))
         self.link = ObsLink(self.app, port, password)
+        self.watch_status.setText("Start replay to enable automatic League saves.")
         self.link.changed.connect(self.update)
         self.link.error.connect(self.note.setText)
         self.link.stats.connect(self.metrics.setText)
@@ -173,6 +197,21 @@ class ObsPanel:
         for control in (app.arm, app.replay, app.record, app.obs_button):
             control.setEnabled(False)
         active = self.link.active
+        if not active and self.watcher:
+            self.disarm()
+        armed = self.watcher is not None
+        setup = not app.values["league_root"]
+        self.auto.setText(
+            "Stop auto-save" if armed else "Enable League scores" if setup else "Auto-save League"
+        )
+        self.auto.setEnabled(armed or (not app.busy and (bool(active) or setup)))
+        self.delay.setEnabled(not armed)
+        if not armed:
+            self.watch_status.setText(
+                "Uses local score changes. OBS controls the scene and audio."
+                if active
+                else "Start replay to enable automatic League saves."
+            )
         self.state.setText(
             "OBS   /   "
             + (
@@ -195,6 +234,82 @@ class ObsPanel:
         self.assemble.setEnabled(bool(self.recent.selectedItems()) and not app.busy)
         self.pick.setEnabled(self.assemble.isEnabled())
 
+    def toggle_auto(self):
+        if self.watcher:
+            self.disarm()
+            self.update()
+            return
+        if not self.app.values["league_root"]:
+            self.app.toggle_scores()
+            return
+        link = self.link
+        if not link or not link.active:
+            return
+        try:
+            watcher = ScoreWatch(self.app.values["games"], self.app.values["league_root"])
+        except ValueError as exc:
+            self.note.setText(str(exc))
+            return
+        if (
+            QMessageBox.question(
+                self.app,
+                "Save League replays?",
+                "Watch your local League score and ask OBS to save after selected kills, assists or deaths? "
+                "Check the OBS scene and audio first. OBS may include footage from before the match or other windows. "
+                "Keep the game focused through the delay. Stopping auto-save leaves OBS running.",
+            )
+            != QMessageBox.StandardButton.Yes
+        ):
+            return
+        if self.link is not link or not link.active or self.app.busy:
+            return
+        self.watcher = watcher
+        self.queue = ReplayQueue(self.delay.value())
+        self.watch_timer.start()
+        self.watch_status.setText("Waiting for League match")
+        self.update()
+        self.app.tray.refresh("OBS · Waiting for League", "watch")
+        if self.app.values["minimize_capture"]:
+            self.app.tray.stash()
+
+    def disarm(self):
+        self.watch_timer.stop()
+        if self.reading:
+            self.reading.cancel()
+        self.watcher = self.reading = None
+        self.app.tray.refresh()
+
+    def tick(self):
+        if not self.link or not self.link.active or self.watcher is None:
+            self.disarm()
+            return
+        try:
+            now = time.monotonic()
+            active = active_window()
+            if self.reading and self.reading.done():
+                sample = self.reading.result()
+                self.reading = None
+                self.queue.observe(sample, active, now)
+                self.watch_status.setText(sample.status)
+            if self.reading is None:
+                self.reading = self.checks.submit(self.watcher.poll)
+            if self.queue.dispatch(active, now, self.link.save):
+                self.watch_status.setText("Waiting for OBS to finish the replay")
+            elif self.queue.counts:
+                self.watch_status.setText(
+                    f"{self.queue.label()} · Save in {max(0, self.queue.due - now):.1f} s"
+                )
+            self.app.tray.refresh(
+                "OBS · " + self.watch_status.text(), "live" if self.queue.identity else "watch"
+            )
+        except Exception as exc:
+            self.disarm()
+            self.update()
+            self.note.setText(
+                f"Automatic saves stopped. Check League score setup. ({type(exc).__name__})"
+            )
+            self.app.tray.refresh("OBS auto-save stopped · Check League setup", "warning")
+
     def saved(self, path):
         if not self.link or path in self.jobs:
             return
@@ -205,7 +320,12 @@ class ObsPanel:
         self.jobs[path] = (
             self.link,
             self.imports.submit(
-                import_replay, self.app.values["folder"], self.folder, path, self.link.fps
+                import_replay,
+                self.app.values["folder"],
+                self.folder,
+                path,
+                self.link.fps,
+                self.link.marker,
             ),
         )
         self.timer.start()
@@ -224,7 +344,7 @@ class ObsPanel:
                 continue
             if origin is self.link:
                 self.latest = result["edl"]
-                item = QListWidgetItem(Path(path).name)
+                item = QListWidgetItem(result.get("event_label", "") + Path(path).name)
                 item.setData(Qt.ItemDataRole.UserRole, self.latest)
                 self.recent.insertItem(0, item)
                 if self.recent.count() > 50:
@@ -269,6 +389,7 @@ class ObsPanel:
             )
 
     def closed(self, message):
+        self.disarm()
         old, self.link = self.link, None
         self.widget.hide()
         self.shelf.hide()
@@ -282,4 +403,6 @@ class ObsPanel:
         if self.link:
             self.link.close()
         self.timer.stop()
+        self.disarm()
+        self.checks.shutdown(wait=False, cancel_futures=True)
         self.imports.shutdown(wait=False)

@@ -20,6 +20,16 @@ Connecting reads the existing state. If buffering is off, choose **Start replay*
 
 The FPS and frame time come from [OBS GetStats](https://github.com/obsproject/obs-websocket/blob/master/docs/generated/protocol.md#getstats). Render and output skip percentages use the last interval with an increasing total. They describe OBS globally. They cannot measure the game's FPS or input latency. Test the same scene before and during a busy encounter. If render skips rise, give OBS GPU headroom by capping game FPS. If output skips rise, try a faster encoder preset, smaller output or lower FPS. Confirm the result by reviewing the saved file.
 
+## Save League plays automatically
+
+1. In **Game events**, enable League of Legends and choose Elimination, Assist or Failure. Use **Enable League scores** on Capture or in OBS Replay. This [one-time setup](compatibility.md#optional-league-player-scores) requests Riot’s public certificate.
+2. Start the OBS buffer yourself. Verify the scene, audio and replay length. Set **after play** to 0–10 seconds, then select **Auto-save League** and confirm. Four seconds is the default. Choose a buffer long enough to include the lead-in and delay.
+3. Keep the match focused. OpenCLIP checks the foreground window and your local player counters on a worker. This mode reads no game pixels, runs no second encoder and uses no OCR. Victory banners, activity suggestions and other games need the built-in auto capture.
+4. Score changes close together share a replay. Extra events may extend the delay by up to four seconds. Switching away or losing the score connection cancels a pending automatic request. On return a new baseline prevents replaying old kills. A late or busy OBS save may miss a play.
+5. Use the tray’s **Stop OBS auto-save** to disarm and leave OBS running. Open the app to review clips. **Stop replay** also stops the OBS buffer. Disconnecting disarms the watcher.
+
+OBS determines the entire replay contents, including any pre-match footage. OpenCLIP cannot verify the OBS scene. Use a game-only scene. The editor estimates the first score marker from the elapsed time before requesting the save. A save event contains no request ID, so avoid simultaneously pressing the OBS hotkey. A shorter-than-expected video may be imported without a score label.
+
 ## Other options
 
 For automatic saves based on preinstalled local models or motion use **Instant replay**. For specific supported games, use **Enable auto capture**. These capture paths are disabled while the OBS connection is open. Stop OBS buffering before switching recorders to avoid running both.

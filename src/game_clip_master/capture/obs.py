@@ -30,7 +30,7 @@ def identify(hello, password):
     return data
 
 
-def import_replay(library, folder, saved, fps):
+def import_replay(library, folder, saved, fps, marker=None):
     """Index only a completed video under the user's selected OBS output directory."""
     source = local_path(saved)
     if not source.is_absolute() or source.suffix.lower() not in VIDEO:
@@ -39,7 +39,8 @@ def import_replay(library, folder, saved, fps):
     if not source.is_relative_to(folder) or not source.is_file():
         raise ValueError("Replay outside the selected OBS folder. Check the recording path.")
     with Store(library) as store:
-        return add_media(store, source, "OBS Replay", source="OBS Studio", fps=fps)
+        label, after = marker or ("OBS Replay", None)
+        return add_media(store, source, label, source="OBS Studio", fps=fps, seconds_after=after)
 
 
 def performance(stats, previous):
@@ -80,6 +81,7 @@ class ObsLink(QObject):
         self.number = 0
         self.saving = False
         self.previous = None
+        self.marker = None
         self.socket = QWebSocket(parent=self)
         self.socket.setProxy(QNetworkProxy(QNetworkProxy.ProxyType.NoProxy))
         self.socket.setMaxAllowedIncomingMessageSize(65536)
@@ -128,12 +130,19 @@ class ObsLink(QObject):
         self.request(name)
         self.changed.emit()
 
-    def save(self):
-        if self.active and not self.saving:
+    def save(self, marker=None):
+        if (
+            self.active
+            and not self.saving
+            and not any(name == "SaveReplayBuffer" for name, _ in self.requests.values())
+        ):
+            self.marker = marker
             self.saving = True
             self.save_time = time.monotonic()
             self.request("SaveReplayBuffer")
             self.changed.emit()
+            return True
+        return False
 
     def poll(self):
         now = time.monotonic()
@@ -143,6 +152,7 @@ class ObsLink(QObject):
             self.close("OBS did not respond. Check the server and reconnect.")
             return
         if self.saving and now - self.save_time > 20:
+            self.marker = None
             self.saving = False
             self.error.emit(
                 "OBS has not confirmed a save. Check its recording path and free space."
@@ -175,9 +185,13 @@ class ObsLink(QObject):
                         raise ValueError
                     self.saving = False
                     self.saved.emit(path)
+                    self.marker = None
                     self.changed.emit()
                 elif data["eventType"] == "ReplayBufferStateChanged":
                     self.active = data["eventData"]["outputActive"] is True
+                    if not self.active:
+                        self.marker = None
+                        self.saving = False
                     self.changed.emit()
         except (
             ValueError,
@@ -202,6 +216,7 @@ class ObsLink(QObject):
                 self.close("Check Replay Buffer in OBS Settings → Output.")
                 return
             if name == "SaveReplayBuffer":
+                self.marker = None
                 self.saving = False
             if name in ("StartReplayBuffer", "StopReplayBuffer", "SaveReplayBuffer"):
                 self.error.emit(

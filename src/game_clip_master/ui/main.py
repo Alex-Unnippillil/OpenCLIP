@@ -42,6 +42,7 @@ from ..workbench import (
     check_window,
     replay_session,
     scan_game,
+    session_review,
     watch,
 )
 from .appearance import COLORS, Customize, apply_workspace
@@ -101,7 +102,6 @@ class Window(QMainWindow):
         self.timer.timeout.connect(self.poll)
         self.busy = ""
         self.locked = []
-        self.last_game_session = None
         self.setWindowTitle("Game Clip Master")
         self.setWindowIcon(icon("brand", size=40))
         self.setMinimumSize(984, 630)
@@ -1134,6 +1134,7 @@ class Window(QMainWindow):
 
         def enabled(path):
             if self.update_pref("league_root", path):
+                self.obs.update()
                 self.status.setText("League scores enabled. Start auto capture and enter a match.")
 
         self.run("League setup", lambda: install_root(self.pref.home), enabled)
@@ -1153,33 +1154,40 @@ class Window(QMainWindow):
                 else ""
             )
             + ("Press Ctrl+Alt+F8 to keep a play. " if self.values["hotkey"] else "")
-            + (
-                "Audio is off."
-                if self.values["input_id"] is None
-                else f"Audio input {self.values['input_id']} is on."
-            )
+            + "Stopping opens the saved plays together."
         ):
             values = self.values
-            self.last_game_session = None
             self.auto_result = ""
             self.score_status = ""
             self.visual_error = ""
 
-            def review(_message):
-                if self.last_game_session:
-                    self.ready(self.last_game_session)
+            def collect():
+                sessions = []
+
+                def report(key, result):
+                    if key == "saved" and result.get("events"):
+                        sessions.append(result)
+                    self.messages.put((key, result))
+
+                watch(self.pref.home, values, self.controls, report)
+                try:
+                    return session_review(values["folder"], sessions)
+                except (ValueError, OSError):
+                    return sessions[-1] | {"review_error": True}
+
+            def review(result):
+                if result:
+                    self.ready(result)
+                    if result.get("review_error"):
+                        self.status.setText(
+                            "Opened latest session. Earlier plays are in Clip library."
+                        )
                 else:
                     self.status.setText(
                         self.auto_result or "No game detected. Try Game events → Test game window."
                     )
 
-            self.run(
-                "Auto",
-                lambda: watch(
-                    self.pref.home, values, self.controls, lambda k, v: self.messages.put((k, v))
-                ),
-                review,
-            )
+            self.run("Auto", collect, review)
 
     def mark_replay(self):
         if self.busy in ("Auto", "Replay", "Manual") and not self.controls.stop.is_set():
@@ -1411,7 +1419,10 @@ class Window(QMainWindow):
         if self.busy == "Auto":
             quality = auto_quality(self.values)
             recent = metrics.get("latest_label", "")
-            sources = [self.score_status, self.visual_error or self.values["detector"]]
+            detector = self.values["detector"]
+            if metrics.get("visual_delay_ms", 0) >= 1000:
+                detector += " (paced)"
+            sources = [self.score_status, self.visual_error or detector]
             if self.values["activity_backup"]:
                 sources.append("Action")
             mode = " · ".join(s for s in sources if s)
@@ -1510,7 +1521,6 @@ class Window(QMainWindow):
                     )
                 )
                 if value["events"]:
-                    self.last_game_session = value
                     self.status.setText(f"Saved {value['events']} clips")
                     if self.values["notify"]:
                         self.tray.showMessage("Game Clip Master", self.status.text())

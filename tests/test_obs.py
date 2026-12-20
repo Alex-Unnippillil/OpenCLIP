@@ -53,7 +53,7 @@ def test_only_index_selected_local_replays(tmp_path, sample):
     assert not (tmp_path / "clips.sqlite3").exists()
 
 
-def test_replay_controls_and_external_obs_saves(tmp_path, sample):
+def test_replay_controls_and_external_obs_saves(tmp_path, sample, monkeypatch):
     app = QApplication.instance() or QApplication([])
     server = QWebSocketServer("local test", QWebSocketServer.SslMode.NonSecureMode)
     assert server.listen(QHostAddress(QHostAddress.SpecialAddress.LocalHost), 0)
@@ -66,7 +66,8 @@ def test_replay_controls_and_external_obs_saves(tmp_path, sample):
     def until(test):
         end = time.monotonic() + 10
         while not test():
-            QTest.qWait(15)
+            app.processEvents()
+            time.sleep(0.01)
             assert time.monotonic() < end, (w.status.text(), panel.note.text())
 
     def send(op, data):
@@ -136,6 +137,48 @@ def test_replay_controls_and_external_obs_saves(tmp_path, sample):
         with Store(tmp_path / "library") as db:
             _, item = db.library()
             assert item["path"] == str(source) and item["label"] == "OBS Replay"
+        # A real loopback OBS connection with a simulated focused score source.
+        from game_clip_master.capture.score_watch import Observation
+        from game_clip_master.ui import obs
+
+        focus = (14, 4)
+        counts = [{"Elimination": 1}]
+
+        class Watch:
+            def __init__(self, games, root):
+                assert root.endswith("root.pem")
+
+            def poll(self):
+                return Observation(
+                    focus, "Watching", counts.pop() if counts else {}, time.monotonic()
+                )
+
+        monkeypatch.setattr(obs, "active_window", lambda: focus)
+        monkeypatch.setattr(obs, "ScoreWatch", Watch)
+        monkeypatch.setattr(
+            obs.QMessageBox, "question", lambda *_: obs.QMessageBox.StandardButton.Yes
+        )
+        assert w.update_pref("league_root", str(tmp_path / "root.pem"))
+        assert w.update_pref("minimize_capture", False)
+        panel.delay.setValue(0)
+        panel.auto.click()
+        assert panel.watcher and w.tray.obs_stop.isVisible()
+        until(
+            lambda: (
+                len([m for m in messages if m["d"].get("requestType") == "SaveReplayBuffer"]) == 2
+            )
+        )
+        assert panel.link.saving
+        event = sample("score.mp4")
+        send(5, {"eventType": "ReplayBufferSaved", "eventData": {"savedReplayPath": str(event)}})
+        until(lambda: panel.recent.count() == 3)
+        (clip,) = load(panel.latest)["clips"]
+        assert clip["label"] == "Score · Elimination"
+        assert 0 < clip["moment"] < 3
+        assert panel.link.marker is None and not panel.link.saving
+        w.tray.obs_stop.trigger()
+        assert panel.watcher is None and not panel.watch_timer.isActive()
+        assert panel.link.active and not w.tray.obs_stop.isVisible()
         panel.disconnect.click()
         app.processEvents()
         assert w.arm.isEnabled() and panel.link is None
