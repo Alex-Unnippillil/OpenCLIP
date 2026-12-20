@@ -349,8 +349,8 @@ class Window(QMainWindow):
         self.hero = hero = Hero()
         layout.setSpacing(10)
         layout.addWidget(hero)
-        hero.setMinimumHeight(171)
-        left = box(hero, pad=20, gap=7)
+        hero.setMinimumHeight(155)
+        left = box(hero, pad=16, gap=6)
         bar = row(left, 9)
         glyph(bar, "dot", MINT, 16)
         self.state = text(bar, "READY", "mint")
@@ -361,7 +361,6 @@ class Window(QMainWindow):
         self.stash_button.hide()
         self.capture_title = text(left, "Capture highlights", "hero")
         self.summary = text(left, "", "sub", True)
-        left.addSpacing(6)
         self.capture_actions = bar = row(left, 9)
         self.arm = button(bar, " Enable auto capture", self.toggle_auto, "primary", "bolt")
         self.arm.setToolTip(
@@ -377,10 +376,11 @@ class Window(QMainWindow):
         self.obs = ObsPanel(self, layout)
         self.local_panels = QWidget()
         layout.addWidget(self.local_panels)
-        local = box(self.local_panels, gap=10)
-        self.capture_tools = row(local, 16)
-        assist = row(self.capture_tools, 14)
-        bar = row(self.capture_tools, 8)
+        local = box(self.local_panels, gap=7)
+        # Independent rows keep the minimum width stable while Windows
+        # resolves DPI and font metrics during the first layout pass.
+        assist = row(local, 14)
+        bar = row(local, 8)
         self.minimize_capture = check(
             bar,
             "Minimize on start",
@@ -418,7 +418,7 @@ class Window(QMainWindow):
         self.score_button = button(assist, "Enable League scores", self.toggle_scores, "compact")
         self.locked.extend([self.light_mode, self.suggestions, self.score_button])
         self.capture_columns = group = row(local, 14)
-        auto = panel(group, pad=15, gap=8)
+        auto = panel(group, pad=12, gap=6)
         head = row(auto)
         glyph(head, "Game events", self.accent)
         text(head, "Auto highlights", "headline")
@@ -443,7 +443,7 @@ class Window(QMainWindow):
         self.folder.setMaximumWidth(165)
         bar.addStretch()
         self.locked.append(button(bar, "Change", self.change_folder, "ghost"))
-        manual = panel(group, pad=15, gap=8)
+        manual = panel(group, pad=12, gap=6)
         head = row(manual)
         glyph(head, "recording", "#ff8096")
         text(head, "Full recording", "headline")
@@ -468,7 +468,7 @@ class Window(QMainWindow):
         self.locked.append(button(bar, "Test capture", self.test_capture, "ghost"))
         group.setStretch(0, 1)
         group.setStretch(1, 1)
-        styles = panel(layout, pad=14, gap=8)
+        styles = panel(layout, pad=12, gap=7)
         self.style_panel = styles.parentWidget()
         bar = row(styles)
         text(bar, "Clip style", "headline")
@@ -513,11 +513,6 @@ class Window(QMainWindow):
             direction.TopToBottom
             if sum(b.minimumSize().width() for b in buttons) + 2 * actions.spacing() + 48 > width
             else direction.LeftToRight
-        )
-        tools = self.capture_tools
-        tool_width = sum(tools.itemAt(i).minimumSize().width() for i in range(tools.count()))
-        tools.setDirection(
-            direction.TopToBottom if tool_width + tools.spacing() > width else direction.LeftToRight
         )
         group.setDirection(
             direction.TopToBottom if required + group.spacing() > width else direction.LeftToRight
