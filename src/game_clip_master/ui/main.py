@@ -377,9 +377,8 @@ class Window(QMainWindow):
         self.local_panels = QWidget()
         layout.addWidget(self.local_panels)
         local = box(self.local_panels, gap=7)
-        # Independent rows keep the minimum width stable while Windows
-        # resolves DPI and font metrics during the first layout pass.
-        assist = row(local, 14)
+        self.capture_assist = assist = row(local, 14)
+        switches = row(assist, 14)
         bar = row(local, 8)
         self.minimize_capture = check(
             bar,
@@ -397,7 +396,7 @@ class Window(QMainWindow):
         self.demo_button.setToolTip("Create a 12-second sample with audio without recording.")
         self.locked.extend([self.obs_button, self.replay, self.demo_button, self.minimize_capture])
         self.light_mode = check(
-            assist,
+            switches,
             "Game first · 720p30",
             self.values["auto_light"],
             lambda v: self.update_pref("auto_light", v),
@@ -406,7 +405,7 @@ class Window(QMainWindow):
             "Limit auto capture to 720p at 30 fps and reduce encoder and detection work. Turn off to use replay quality."
         )
         self.suggestions = check(
-            assist,
+            switches,
             "Suggest action clips",
             self.values["activity_backup"],
             lambda v: self.update_pref("activity_backup", v),
@@ -414,7 +413,7 @@ class Window(QMainWindow):
         self.suggestions.setToolTip(
             "Keep a strong motion or sound peak even without a game event. Adjust sensitivity in Settings."
         )
-        assist.addStretch()
+        switches.addStretch()
         self.score_button = button(assist, "Enable League scores", self.toggle_scores, "compact")
         self.locked.extend([self.light_mode, self.suggestions, self.score_button])
         self.capture_columns = group = row(local, 14)
@@ -512,6 +511,16 @@ class Window(QMainWindow):
         actions.setDirection(
             direction.TopToBottom
             if sum(b.minimumSize().width() for b in buttons) + 2 * actions.spacing() + 48 > width
+            else direction.LeftToRight
+        )
+        # The Windows offscreen font can have a full em advance for
+        # every character. Let the League button occupy its own line.
+        assist = self.capture_assist
+        switches = assist.itemAt(0).minimumSize().width()
+        button_width = self.score_button.minimumSizeHint().width()
+        assist.setDirection(
+            direction.TopToBottom
+            if width < 900 or switches + assist.spacing() + button_width > width
             else direction.LeftToRight
         )
         group.setDirection(
