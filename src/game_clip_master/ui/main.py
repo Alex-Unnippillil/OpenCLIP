@@ -543,6 +543,7 @@ class Window(QMainWindow):
             True,
         )
         self.game_rows = {}
+        self.score_actions = {}
         for key, game in GAMES.items():
             card = panel(layout, 15, 9)
             top = row(card)
@@ -562,6 +563,55 @@ class Window(QMainWindow):
             for event in events.values():
                 event.toggled.connect(lambda _checked, k=key: self.store_game(k))
             self.restore_game(key)
+            if key in ("cs2", "dota"):
+                line = row(card)
+                label = "Disable local scores" if settings.get("gsi") else "Set up local scores"
+                action = button(line, label, lambda k=key: self.setup_gsi(k), "compact")
+                self.score_actions[key] = action
+                text(line, "Optional game event feed · Windows auto capture", "small", True)
+                line.addStretch()
+
+    def setup_gsi(self, key):
+        from ..capture.gsi import GAMES as supported
+        from ..capture.gsi import NAME, install
+
+        games = copy.deepcopy(self.values["games"])
+        if games[key].get("gsi"):
+            games[key].pop("gsi")
+            if self.update_pref("games", games):
+                self.score_actions[key].setText("Set up local scores")
+                self.status.setText(
+                    f"Listener off. Remove {NAME} from the game’s cfg folder to stop outgoing game updates."
+                )
+            return
+        folder = supported[key][0]
+        message = (
+            f"Choose game/{folder}/cfg to create {NAME}. Restart {GAMES[key].name} afterward. "
+            "The game will send local player information to a port on this PC whenever it runs. Clip Master listens only during focused auto capture. "
+            "Remove the file to stop game updates. Existing files stay untouched."
+        )
+        if key == "dota":
+            message += " In Steam launch options also add -gamestateintegration."
+        if (
+            QMessageBox.question(self, "Set up game scores?", message)
+            != QMessageBox.StandardButton.Yes
+        ):
+            return
+        directory = QFileDialog.getExistingDirectory(self, f"Choose {folder}/cfg")
+        if not directory:
+            return
+        try:
+            games[key]["gsi"] = install(key, directory)
+        except FileExistsError:
+            self.status.setText(f"{NAME} already exists. Back it up and move it before setup.")
+        except (OSError, ValueError) as exc:
+            self.status.setText(str(exc)[:135])
+        else:
+            if self.update_pref("games", games):
+                self.score_actions[key].setText("Disable local scores")
+                self.status.setText(
+                    "Select your game and events. Restart the game, then enable auto capture."
+                )
 
     def test_window(self):
         settings = self.values["games"]
@@ -751,6 +801,31 @@ class Window(QMainWindow):
         )
         card = panel(layout)
         text(card, "Search models", "headline")
+        self.option(
+            card,
+            "Visual search cache",
+            "index_mb",
+            {0: "Off", 128: "128 MiB", 512: "512 MiB", 2048: "2 GiB"},
+        )
+        text(
+            card,
+            "Reuse local frame vectors across prompts. Turning this off stops reuse. Clearing the cache keeps all recordings and edits.",
+            "small",
+            True,
+        )
+
+        def clear_index():
+            from ..vision.index import trim
+
+            self.run(
+                "Clear search cache",
+                lambda: trim(self.pref.home),
+                lambda removed: self.status.setText(f"Cleared {removed} cached ranges."),
+            )
+
+        line = row(card)
+        button(line, "Clear search cache", clear_index, "compact")
+        line.addStretch()
         from ..vision.models import inventory
 
         models = inventory(self.pref.home)
@@ -1104,7 +1179,14 @@ class Window(QMainWindow):
                 self.status.setText("Saved locally. Restore the window to review.")
                 return
             count = result["events"]
-            self.status.setText(f"{count} clip{'s' if count != 1 else ''} ready for review")
+            prefix = f"{count} clip{'s' if count != 1 else ''} ready for review"
+            if "index_hits" in result:
+                prefix += (
+                    f" · {result['index_hits']} reused frames · {result['index_misses']} analyzed"
+                )
+                if result.get("index_bypassed"):
+                    prefix += " · cache skipped"
+            self.status.setText(prefix)
             if self.library.load(result["edl"]) and "suggestions" in result:
                 self.apply_moments(result)
         else:

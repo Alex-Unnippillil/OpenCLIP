@@ -150,12 +150,15 @@ def hits(clip, rules, controls, scorer, offset, total):
 
 
 def model_for(home, model, device, query):
-    return OpenCLIP(
+    record = resolve(home, model)
+    scorer = OpenCLIP(
         device,
         *VISION[model],
-        checkpoint=resolve(home, model)["path"],
+        checkpoint=record["path"],
         prompts=(query.strip(), *PROMPTS[-2:]),
     )
+    scorer.fingerprint = record["sha256"]
+    return scorer
 
 
 def scan(clips, rules, fps, *, controls=None, home=None, device="cpu"):
@@ -179,7 +182,7 @@ def scan(clips, rules, fps, *, controls=None, home=None, device="cpu"):
     return result
 
 
-def search(clips, query, *, controls=None, model=None, home=None, device="cpu"):
+def search(clips, query, *, controls=None, model=None, home=None, device="cpu", index_mb=0):
     """Rerank up to twenty whole cuts by BM25 and optional visual rank fusion."""
     tokens = re.findall(r"\w+", query)
     if not tokens or len(query) > 200:
@@ -204,13 +207,23 @@ def search(clips, query, *, controls=None, model=None, home=None, device="cpu"):
     visual = {}
     if model:
         scorer = model_for(home, model, device, query)
+        index = None
+        if index_mb:
+            from ..vision.index import FrameIndex
+
+            index = FrameIndex(
+                home, model + "-" + scorer.fingerprint, "fp32-" + device, controls, index_mb
+            )
         for i, c in enumerate(clips):
             video = VideoFile(c["source"], fps=2, max_width=480)
-            with closing(video.frames(start=c["start"], end=c["end"])) as frames:
-                for frame in frames:
-                    if controls.stop.is_set():
-                        raise InterruptedError("Search cancelled")
-                    visual[i] = max(visual.get(i, 0), scorer.score(frame.rgb)[0])
+            if index:
+                visual[i] = max(index.scores(video, scorer, c["start"], c["end"]), default=0)
+            else:
+                with closing(video.frames(start=c["start"], end=c["end"])) as frames:
+                    for frame in frames:
+                        if controls.stop.is_set():
+                            raise InterruptedError("Search cancelled")
+                        visual[i] = max(visual.get(i, 0), scorer.score(frame.rgb)[0])
             controls.report(i + 1, len(clips), 0)
     scores = {}
     for order in (words, sorted(visual, key=visual.get, reverse=True)):

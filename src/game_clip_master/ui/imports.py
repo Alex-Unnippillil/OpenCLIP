@@ -74,6 +74,7 @@ def find_highlights(app, source):
             seconds=length.currentData(),
             device=app.values["device"],
             model_home=app.pref.home,
+            index_mb=app.values["index_mb"],
         )
         home = app.values["folder"]
         app.run(

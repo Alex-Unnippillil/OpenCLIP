@@ -9,10 +9,10 @@ These are editable starter profiles. Their routing and matching are tested with 
 | Profile | Default foreground executable | Selectable events |
 | --- | --- | --- |
 | League of Legends | `League of Legends.exe` | Elimination, Assist, Failure, Victory |
-| Dota 2 | `dota2.exe` | Elimination, Assist |
+| Dota 2 | `dota2.exe` | Elimination, Assist, Failure |
 | PUBG: Battlegrounds | `TslGame.exe` | Elimination, KO, Failure, Victory |
 | World of Tanks | `WorldOfTanks.exe` | Destruction, Failure, Victory |
-| Counter-Strike 2 | `cs2.exe` | Elimination, Failure, Victory |
+| Counter-Strike 2 | `cs2.exe` | Elimination, Assist, Failure, Victory |
 | Fortnite | `FortniteClient-Win64-Shipping.exe` | Elimination, KO, Victory |
 | VALORANT | Choose the game file | Clutch, Ace, Spike, Victory |
 | Apex Legends | Choose the game file | Elimination, KO, Victory |
@@ -55,3 +55,15 @@ During that game session the application reads the active player name and player
 ## Check compatibility on your PC
 
 Use the same short practice scene for each comparison. Record the game version, display mode, HUD language and enabled events. Verify waiting at the launcher, recording inside the match and a return to waiting on Alt+Tab. Compare the first and last frames against the intended game window. Verify one marked clip, one enabled event and one disabled event. Review the actual clip boundaries and audio sync. When reporting a mismatch, share the event and timestamp, without account details or private recordings.
+
+## Optional CS2 and Dota 2 scores
+
+1. Close the game. In **Game Events**, choose **Set up local scores** for one game. Select its existing `game/csgo/cfg` or `game/dota/cfg` folder. For Dota 2, add `-gamestateintegration` to its Steam launch options.
+2. Select Elimination, Assist or Failure for kills, assists or deaths. Use the built-in auto recorder and focus the match. The first valid score is the baseline. Increases can mark a clip. Decreases reset the baseline. If the feed is missing, visual cues and enabled action suggestions still work. The OBS score watcher currently supports League only.
+3. Review the saved plays before export. Both integrations are experimental. Tests use simulated game messages. Spectating and custom game modes may report different players or statistics.
+
+Setup creates only `gamestate_integration_openclip.cfg`. It refuses to overwrite an existing file. Keep it private because it contains a random token. The app stores a token digest and port. The game continues sending updates to that loopback port while configured. OpenCLIP listens only during capture and keeps the latest player ID and counters in memory. To disconnect, stop capture, choose **Disable local scores**, then remove that specific file from the game's cfg folder before restarting the game. Remove the Dota launch option if no other integrations use it.
+
+## Reuse local visual searches
+
+With the optional OpenCLIP model installed, enable **Settings → Visual search cache**. Off is the default. The first visual query reads the video for a content fingerprint and indexes the requested range. Later queries over the same range can skip frame decoding and image inference. Model, device, precision and preprocessing changes invalidate matches. Index files under `search-v1` contain timestamps and half-precision feature vectors. Keep these private. Scores are calculated in full precision. Writes evict the oldest entries against the selected budget. Turning caching off stops reuse. **Clear search cache** removes the saved indexes without deleting videos.

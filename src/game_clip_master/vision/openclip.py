@@ -49,8 +49,11 @@ class OpenCLIP:
             tokens = tokenizer(list(prompts)).to(device)
             self.text = self.model.encode_text(tokens, normalize=True).float().cpu().numpy()
 
-    def score(self, rgb):
+    def encode_image(self, rgb):
         with self.torch.inference_mode():
             image = self.transform(Image.fromarray(rgb)).unsqueeze(0).to(self.device)
             embedding = self.model.encode_image(image, normalize=True)
-            return similarity(embedding.float().cpu().numpy(), self.text, self.prompts)
+            return embedding.float().cpu().numpy()
+
+    def score(self, rgb):
+        return similarity(self.encode_image(rgb), self.text, self.prompts)

@@ -98,7 +98,10 @@ class LiveClient:
 class LeagueEvents:
     """Poll on the analysis worker. Reset the baseline across gaps and score resets."""
 
-    def __init__(self, client, visual, events, notify, clock=time.monotonic, *, tag_scores=False):
+    def __init__(
+        self, client, visual, events, notify, clock=time.monotonic, *, tag_scores=False, retry=5
+    ):
+        self.retry = retry
         self.tag_scores = tag_scores
         self.client, self.visual, self.events = client, visual, set(events)
         self.clock, self.notify = clock, notify
@@ -121,7 +124,7 @@ class LeagueEvents:
             except (OSError, ValueError, http.client.HTTPException, RecursionError):
                 self.previous = None
                 self.client.player = None
-                self.next_poll = now + 5
+                self.next_poll = now + self.retry
                 self.status(False)
             else:
                 self.status(True)

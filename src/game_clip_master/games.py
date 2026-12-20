@@ -35,6 +35,7 @@ GAMES = {
         {
             "Elimination": "you killed|double kill|triple kill|ultra kill|rampage",
             "Assist": "assisted|assist",
+            "Failure": "you have been killed|defeat",
         },
         "#ff9370",
     ),
@@ -64,6 +65,7 @@ GAMES = {
         "cs2.exe",
         {
             "Elimination": "award for neutralizing|you killed|you eliminated",
+            "Assist": "kill assist|assisted",
             "Failure": "defeat|you were killed|round lost",
             "Victory": "victory|round won|match won",
         },
@@ -146,6 +148,10 @@ def defaults():
 def validate_games(data):
     for key, game in GAMES.items():
         item = data[key]
+        if item.get("gsi") is not None:
+            from .capture.gsi import validate
+
+            validate(key, item["gsi"])
         if (
             item.get("zone") not in ZONES
             or type(item.get("cooldown")) is not int

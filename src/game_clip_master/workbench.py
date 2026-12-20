@@ -3,6 +3,7 @@
 import copy
 import json
 import time
+from contextlib import ExitStack
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from uuid import uuid4
@@ -85,6 +86,7 @@ def initial(home):
         device="cpu",
         monitor=0,
         obs_folder="",
+        index_mb=0,
         input_id=None,
         hotkey=True,
         league_root="",
@@ -100,6 +102,8 @@ def validate(values):
         values["obs_folder"] and not local_path(values["obs_folder"]).is_absolute()
     ):
         raise ValueError("Use a local OBS recording folder")
+    if type(values["index_mb"]) is not int or values["index_mb"] not in (0, 128, 512, 2048):
+        raise ValueError("Invalid search cache size")
     if values["league_root"]:
         root = local_path(values["league_root"])
         if not root.is_absolute() or root.suffix.lower() not in (".crt", ".pem"):
@@ -153,10 +157,13 @@ class Preferences:
                 saved = json.loads(self.path.read_text(encoding="utf-8"))
                 if isinstance(saved, dict) and isinstance(saved.get("games"), dict):
                     saved["games"] = {
-                        k: v | saved["games"].get(k, {}) for k, v in defaults().items()
+                        k: v
+                        | saved["games"].get(k, {})
+                        | {"cues": v["cues"] | saved["games"].get(k, {}).get("cues", {})}
+                        for k, v in defaults().items()
                     }
                 self.data = validate(self.data | saved)
-            except (ValueError, TypeError, KeyError, OSError):
+            except (ValueError, TypeError, KeyError, AttributeError, OSError):
                 self.warning = "Settings could not be read. Defaults are active until you save."
 
     def save(self, changes):
@@ -326,7 +333,24 @@ def watch(
             source.title = GAMES[key].name
             report("recording", source.title)
             result = None
-            with Store(values["folder"]) as store:
+            with Store(values["folder"]) as store, ExitStack() as feeds:
+                if settings[key].get("gsi"):
+                    from .capture.gsi import listen
+                    from .league import LeagueEvents
+
+                    try:
+                        feed = feeds.enter_context(listen(key, settings[key]["gsi"]))
+                    except (OSError, ValueError):
+                        report("scores", "Score port unavailable")
+                    else:
+                        vision = LeagueEvents(
+                            feed,
+                            vision,
+                            settings[key]["events"],
+                            lambda mode: report("scores", mode),
+                            tag_scores=True,
+                            retry=1,
+                        )
                 session = game_session(store, controls, values, key, live=True)
                 try:
                     result = session.live(

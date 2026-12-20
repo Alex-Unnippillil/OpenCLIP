@@ -205,6 +205,7 @@ def highlights(
     device="cpu",
     model_home=None,
     controls=None,
+    index_mb=0,
 ):
     check_seconds(seconds)
     if type(count) is not int or not 1 <= count <= 30:
@@ -218,16 +219,33 @@ def highlights(
     if engine != "activity":
         if engine not in VISION:
             raise ValueError("Unknown search model.")
-        path = resolve(model_home or home, engine)["path"]
+        receipt = resolve(model_home or home, engine)
+        path = receipt["path"]
         model = OpenCLIP(
             device,
             *VISION[engine],
             checkpoint=path,
             prompts=(query, *PROMPTS[-2:]) if query else PROMPTS,
         )
-    with closing(video.frames()) as frames:
-        candidates = rank(frames, model, controls, targeted=bool(query))
-        clips = select(candidates, video.media, count, seconds, targeted=bool(query))
+    stats = {}
+    if query and index_mb:
+        from .vision.index import FrameIndex
+
+        index = FrameIndex(
+            model_home or home,
+            engine + "-" + receipt["sha256"],
+            "fp32-" + device,
+            controls,
+            index_mb,
+        )
+        values = index.scores(video, model, 0, video.media.duration)
+        candidates = (Moment(i / 2, query, round(score, 5)) for i, score in enumerate(values))
+        clips = select(candidates, video.media, count, seconds, targeted=True)
+        stats = index.stats
+    else:
+        with closing(video.frames()) as frames:
+            candidates = rank(frames, model, controls, targeted=bool(query))
+            clips = select(candidates, video.media, count, seconds, targeted=bool(query))
     if controls.stop.is_set():
         raise InterruptedError("Highlight search cancelled")
-    return publish(home, video.media.path, clips) | {"engine": engine}
+    return publish(home, video.media.path, clips) | {"engine": engine} | stats

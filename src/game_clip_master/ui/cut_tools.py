@@ -312,7 +312,12 @@ class CutTools(QDialog):
                 job = partial(scan, clips, rules, fps, **opts)
             else:
                 job = partial(
-                    search, clips, self.terms.text(), model=self.engine.currentData(), **opts
+                    search,
+                    clips,
+                    self.terms.text(),
+                    model=self.engine.currentData(),
+                    index_mb=app.values["index_mb"],
+                    **opts,
                 )
             done = partial(review, editor, timeline)
         self.accept()
