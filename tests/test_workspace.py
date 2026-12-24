@@ -50,6 +50,101 @@ def settle(w):
         time.sleep(0.01)
 
 
+def test_desktop_keyboard_controls_and_input_names(desktop, tmp_path, sample):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QAbstractSpinBox, QComboBox, QLineEdit, QListWidget
+
+    w, lib = desktop, desktop.library
+    w.resize(1230, 776)
+    video = sample()
+    path = tmp_path / "keys.json"
+    clips = [dict(source=str(video), start=i, end=i + 1) for i in range(2)]
+    save(path, dict(project="keyboard", clips=clips, output_fps=25, aspect_ratio="16:9"))
+    w.activateWindow()
+    assert lib.load(path)
+    settle(w)
+    for page in w.views.values():
+        for kind in (QComboBox, QLineEdit, QAbstractSpinBox, QListWidget):
+            for widget in page.findChildren(kind):
+                if not isinstance(widget.parent(), QAbstractSpinBox):
+                    assert widget.accessibleName(), (kind, widget.objectName())
+    ctrl = Qt.KeyboardModifier.ControlModifier
+    key = Qt.Key
+    lib.down_button.setFocus(Qt.FocusReason.TabFocusReason)
+    QTest.keyClick(lib.down_button, key.Key_Space)
+    assert lib.list.currentRow() == 1 and not lib.transport.playing
+    lib.list.setFocus()
+    QTest.keyClick(lib.list, key.Key_Up, ctrl)
+    assert lib.list.currentRow() == 0 and lib.current()["start"] == 0
+    lib.sequence.setFocus()
+    QTest.keyClick(lib.sequence, key.Key_Right)
+    assert lib.transport.scrub.value() == 40
+    QTest.keyClick(lib.sequence, key.Key_Down)
+    QTest.keyClick(lib.sequence, key.Key_End)
+    assert lib.list.currentRow() == 1 and lib.transport.scrub.value() == 1999
+    QTest.keyClick(lib.sequence, key.Key_Home)
+    assert lib.transport.scrub.value() == 1000
+    QTest.keyClick(lib.sequence, key.Key_F6)
+    assert w.status.hasFocus()
+    QTest.keyClick(w, key.Key_6, Qt.KeyboardModifier.AltModifier)
+    QTest.qWait(180)
+    assert w.heading.text() == "System"
+    w.media_button.click()
+    settle(w)
+    assert "passed" in w.media_result.text() and w.media_result.hasFocus()
+
+
+def test_desktop_autosave_failure_keeps_changes_until_saved(desktop, sample, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+
+    from game_clip_master.editor import load
+
+    w, lib = desktop, desktop.library
+    w.import_video(sample())
+    settle(w)
+    lib.transport.scrub.setValue(1000)
+    lib.split()
+    assert lib.flush_draft()
+    first = lib.draft
+    lib.change(-1)
+    original_replace = type(first).replace
+
+    def fail_replace(self, path):
+        if path == first:
+            raise PermissionError("Read only")
+        return original_replace(self, path)
+
+    with monkeypatch.context() as m:
+        m.setattr(type(first), "replace", fail_replace)
+        assert not lib.flush_draft()
+        assert not lib.autosave.isActive()
+        assert not lib.load(first)
+        assert lib.current()["start"] == 1 and load(first)["clips"][0]["start"] == 0
+        assert not list(first.parent.glob("*.tmp"))
+        m.setattr(QMessageBox, "question", lambda *_: QMessageBox.StandardButton.No)
+        assert not w.close() and w.isVisible()
+        dest = tmp_path / "rescue.json"
+        m.setattr(QFileDialog, "getSaveFileName", lambda *_: (str(dest), ""))
+        lib.save_plan()
+        assert lib.load(first)
+        assert load(dest)["clips"][0]["start"] == 1
+    settle(w)
+
+
+def test_desktop_oversized_edit_does_not_replace_current_timeline(desktop, sample, tmp_path):
+    video = sample()
+    desktop.import_video(video)
+    settle(desktop)
+    original = desktop.library.timeline
+    path = tmp_path / "huge.json"
+    plan = original.plan | {"clips": [dict(source=str(video), start=0, end=3000000)]}
+    save(path, plan)
+    assert not desktop.library.load(path)
+    assert desktop.library.timeline is original
+    assert "timeline" in desktop.status.text()
+
+
 def test_timeline_pointer_edit_reopen_and_export(desktop, tmp_path, sample):
     from PySide6.QtCore import QPoint, Qt
     from PySide6.QtTest import QTest

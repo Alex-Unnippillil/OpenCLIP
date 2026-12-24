@@ -143,7 +143,7 @@ class Timeline:
 def preview(clip, style="Auto", ratio=None, portrait="crop", *, cover=False):
     """Return a bounded PNG of the first visible frame, never launch the input."""
     from ..media import VIDEO
-    from .render import framing
+    from .render import cut_clock, framing, seek_cut
 
     source = local_path(local_path(clip["source"]).resolve(strict=True))
     if source.suffix.lower() not in VIDEO or not source.is_file():
@@ -155,17 +155,15 @@ def preview(clip, style="Auto", ratio=None, portrait="crop", *, cover=False):
         [
             *FFMPEG,
             *LOCAL,
-            "-ss",
-            str(clip["start"]),
-            *(["-t", str(clip["end"] - clip["start"])] if cover else []),
+            *seek_cut(clip),
             "-i",
             str(source),
             "-map",
-            "0:v:0",
+            "0:V:0",
             "-frames:v",
             "1",
             "-vf",
-            filters + ",setsar=1" + grade(style),
+            cut_clock(clip, 30) + "," + filters + ",setsar=1" + grade(style),
             "-c:v",
             "png",
             "-f",

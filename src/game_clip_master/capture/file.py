@@ -42,7 +42,7 @@ class VideoFile:
                         "-i",
                         str(m.path),
                         "-map",
-                        "0:v:0",
+                        "0:V:0",
                         "-vf",
                         filters,
                         "-pix_fmt",

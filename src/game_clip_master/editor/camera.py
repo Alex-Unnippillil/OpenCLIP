@@ -30,7 +30,7 @@ def frames(clip, *, first=False):
         "-i",
         str(media.path),
         "-map",
-        "0:v:0",
+        "0:V:0",
         "-vf",
         f"fps={RATE}:start_time=0:round=up,scale={WIDTH}:{height}",
         "-pix_fmt",

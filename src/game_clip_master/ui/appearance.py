@@ -1,7 +1,7 @@
 """Local, validated workspace preferences independent of project and recording settings."""
 
 from PySide6.QtCore import QTimer
-from PySide6.QtGui import QColor, QIcon
+from PySide6.QtGui import QColor, QIcon, QKeySequence
 from PySide6.QtWidgets import QDialog
 
 from ..workbench import WORKSPACE
@@ -76,9 +76,10 @@ def apply_workspace(app, initialize=False):
     app.strip.setFixedWidth(202 if labels else 75)
     for label in app.rail_labels:
         label.setVisible(labels)
-    for key, b in app.nav.items():
+    for number, (key, b) in enumerate(app.nav.items(), 1):
         b.setText("  " + key if labels else "")
-        b.setToolTip(key)
+        b.setShortcut(QKeySequence(f"Alt+{number}"))
+        b.setToolTip(f"{key} (Alt+{number})")
         b.setAccessibleName(key)
         b.setIcon(icon(key, app.accent if b.isChecked() else "#9eacc4"))
     app.style_panel.setVisible(values["show_styles"])

@@ -75,21 +75,44 @@ def probe(source: Path) -> Media:
         )
     )
     streams = data.get("streams", [])
-    video = next((s for s in streams if s["codec_type"] == "video"), None)
+    video = next(
+        (
+            s
+            for s in streams
+            if s.get("codec_type") == "video"
+            and not any(
+                s.get("disposition", {}).get(key)
+                for key in ("attached_pic", "timed_thumbnails", "still_image")
+            )
+        ),
+        None,
+    )
     if not video:
-        raise ValueError("Source has no video stream")
-    duration = float(video.get("duration", data.get("format", {}).get("duration", 0)))
+        raise ValueError(
+            "Source has no video stream to play. Select a recording with moving video."
+        )
+    container = data.get("format", {})
+    if video.get("duration") in (None, "N/A"):
+        duration = float(container.get("duration", 0))
+        # Matroska's segment duration includes a positive timestamp offset.
+        if "matroska" in container.get("format_name", "").split(","):
+            duration -= max(0, float(container.get("start_time", 0)))
+    else:
+        duration = float(video["duration"])
     if not math.isfinite(duration) or duration <= 0:
         raise ValueError("Source requires a finite, positive duration")
+    if not video.get("width") or not video.get("height"):
+        raise ValueError("Missing video dimensions. Check that recording has finished.")
+    audio_count = sum(s.get("codec_type") == "audio" for s in streams)
     return Media(
         path,
         video["width"],
         video["height"],
         duration,
-        any(s["codec_type"] == "audio" for s in streams),
+        bool(audio_count),
         video.get("codec_name", ""),
         int(video["nb_frames"]) if str(video.get("nb_frames")).isdigit() else None,
-        sum(s["codec_type"] == "audio" for s in streams),
+        audio_count,
     )
 
 

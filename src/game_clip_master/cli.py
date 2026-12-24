@@ -35,6 +35,11 @@ def parser():
     health.add_argument(
         "--probe-encoders", action="store_true", help="Try each encoder on synthetic 1080p30 frames"
     )
+    health.add_argument(
+        "--require-media",
+        action="store_true",
+        help="Test a temporary H.264/AAC MP4 and fail if encoding, probing or decoding fails",
+    )
     desktop = commands.add_parser("desktop", help="Open the local replay and editing window")
     desktop.add_argument("--classic", action="store_true", help="Use the classic Tk controls")
     games = commands.add_parser(
@@ -229,7 +234,8 @@ def execute(args, controls=None):
             for key, game in GAMES.items()
         }
     if args.command == "doctor":
-        return doctor.report(args.probe_encoders) | {"models": inventory(args.home)}
+        checks = {"media_check": doctor.media_check()} if args.require_media else {}
+        return checks | doctor.report(args.probe_encoders) | {"models": inventory(args.home)}
     if args.command == "models":
         return inventory(args.home, args.verify)
     if args.command == "history":
@@ -331,6 +337,9 @@ def main(argv=None):
         answer = execute(args)
         print(json.dumps(answer, indent=2))
         if args.command == "doctor":
+            if args.require_media and not answer["media_check"]["passed"]:
+                print("gcm: " + answer["media_check"]["action"], file=sys.stderr)
+                return 1
             return int(args.require_target and not answer["target_ready"])
         return 0
     except (

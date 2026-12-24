@@ -4,7 +4,6 @@ import ctypes
 import json
 import os
 import re
-import subprocess
 import sys
 import time
 import traceback
@@ -104,17 +103,13 @@ def boot():
         ):
             importlib.import_module(module)
         from game_clip_master.cinema import bridge_path
+        from game_clip_master.doctor import media_check
 
         if not bridge_path().is_file():
             raise ValueError("Missing Studio helper.")
-        for name in ("ffmpeg", "ffprobe"):
-            subprocess.run(
-                [name, "-version"],
-                stdout=subprocess.DEVNULL,
-                check=True,
-                timeout=20,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            )
+        check = media_check()
+        if not check["passed"]:
+            raise RuntimeError(f"{check['action']} {check['error']}")
         print("Managed desktop, audio mixer, OpenCV, Studio bridge and media tools verified.")
         return 0
     # Avoid the CLI error handler. A Start menu process has no visible console.

@@ -80,6 +80,7 @@ class ObsPanel:
         self.pick = button(head, "Auto highlights", lambda: self.combine(True), "compact")
         self.pick.setToolTip("Select action and sound bursts from the selected replays")
         self.recent = QListWidget()
+        self.recent.setAccessibleName("Recent OBS replays")
         self.recent.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)
         self.recent.setMinimumHeight(116)
         self.recent.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -122,6 +123,7 @@ class ObsPanel:
         port.setAccessibleName("OBS WebSocket port")
         bar.addWidget(port)
         password = QLineEdit()
+        password.setAccessibleName("OBS server password")
         password.setEchoMode(QLineEdit.EchoMode.Password)
         password.setPlaceholderText("OBS server password")
         bar.addWidget(password, 1)
@@ -133,6 +135,7 @@ class ObsPanel:
         )
         bar = row(form)
         folder = QLineEdit(self.app.values.get("obs_folder", ""))
+        folder.setAccessibleName("OBS recording folder")
         folder.setPlaceholderText("OBS recording folder")
         bar.addWidget(folder, 1)
 

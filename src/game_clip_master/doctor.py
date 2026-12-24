@@ -3,12 +3,15 @@
 import importlib.metadata as metadata
 import platform
 import re
+import subprocess
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from packaging.specifiers import SpecifierSet
 
 from .buffer.encoder import H264, NVENC, encoders, negotiate
 from .drivers import driver_support, intel_npu_driver
-from .media import run
+from .media import FFMPEG, LOCAL, probe, run
 
 ORT = ("onnxruntime", "onnxruntime-gpu", "onnxruntime-openvino")
 
@@ -88,13 +91,63 @@ def ffmpeg():
     }
 
 
+def check_media():
+    """Test the model-free desktop path even on machines with no GPU or inputs."""
+    with TemporaryDirectory(prefix="gcm-check-") as tmp:
+        video = Path(tmp) / "media test.mp4"
+        run(
+            [
+                *FFMPEG,
+                "-f",
+                "lavfi",
+                "-i",
+                "color=size=160x90:rate=24:duration=0.25",
+                "-f",
+                "lavfi",
+                "-i",
+                "anullsrc=r=48000:cl=stereo:d=0.25",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                str(video),
+            ],
+            20,
+        )
+        media = probe(video)
+        if (
+            (media.codec, media.width, media.height, media.frames) != ("h264", 160, 90, 6)
+            or not media.audio
+            or abs(media.duration - 0.25) > 0.001
+        ):
+            raise RuntimeError("Unexpected streams or duration in the temporary MP4.")
+        run([*FFMPEG, "-xerror", *LOCAL, "-i", str(video), "-f", "null", "-"], 20)
+
+
+def media_check():
+    try:
+        check_media()
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+        return {
+            "passed": False,
+            "error": str(exc),
+            "action": (
+                "Check that FFmpeg with libx264 and AAC, and ffprobe, are on PATH. "
+                "Check the temporary folder is writable. Restart the app or terminal and retry."
+            ),
+        }
+    return {"passed": True, "detail": "Encoded, inspected and decoded an H.264/AAC MP4."}
+
+
 def encoder_trials():
     result = {}
     for name in (*NVENC, *H264[1:]):
         try:
             selected, _ = negotiate(name, 1920, 1080, 30)
             result[name] = {"passed": selected == name, "selected": selected}
-        except (OSError, RuntimeError) as exc:
+        except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
             result[name] = {"passed": False, "error": str(exc)}
     return result
 
@@ -119,9 +172,9 @@ def report(probe_encoders=False):
         checks["openvino_devices"] = available_devices
     else:
         result["openvino_devices"] = []
-    for name, probe in checks.items():
+    for name, check in checks.items():
         try:
-            result[name] = probe()
+            result[name] = check()
         except Exception as exc:
             result[name] = {"error": f"{type(exc).__name__}: {exc}"}
     result["target_ready"] = bool(

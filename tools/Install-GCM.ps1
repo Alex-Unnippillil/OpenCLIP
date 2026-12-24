@@ -47,7 +47,9 @@ if not (3,11) <= sys.version_info[:2] < (3,14):
     if ($Runtime -ne 'none') { $extras += "ort-$Runtime" }
     Invoke-GcmPython -Arguments @('-m','pip','install','-e',(".[" + ($extras -join ',') + "]"))
     Invoke-GcmPython -Arguments @('-m','pip','check')
-    $health = @('-m','game_clip_master','doctor')
+    Invoke-GcmPython -Arguments @('-c','import game_clip_master.ui.main, PySide6.QtMultimedia')
+    $health = @('-m','game_clip_master','doctor','--require-media')
     if ($Cuda) { $health += '--require-target' }
     Invoke-GcmPython -Arguments $health
+    Write-Host 'Desktop and media check passed. Launch Game-Clip-Master.cmd.'
 } finally { Pop-Location }

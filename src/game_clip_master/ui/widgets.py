@@ -33,7 +33,6 @@ QLabel#mint {color:#74e5cf;font-size:12px;font-weight:600;}
 QLabel#watch {color:#fda5ac;font-size:12px;font-weight:600;}
 QLabel#clock {font-size:26px;font-weight:600;letter-spacing:2px;}
 QLabel#poster {background:#0d111c;border-radius:10px;color:#9ca9c3;}
-QAbstractButton {outline:0;}
 QPushButton {background:#232a3b;color:#e1e7f6;border:1px solid #333c51;border-radius:8px;padding:9px 14px;font-weight:600;}
 QPushButton:hover {background:#30384f;}
 QPushButton:pressed {background:#434b67;}
@@ -44,12 +43,11 @@ QPushButton#record:hover {background:#542e3b;}
 QPushButton#compact {padding:7px 9px;}
 QPushButton#ghost {background:transparent;border:1px solid transparent;color:#bec9dc;padding:6px 9px;}
 QPushButton#ghost:hover {background:#293043;}
-QPushButton#nav {text-align:left; padding:12px 12px; border-radius:9px;background:transparent;color:#aab5c9;border:0;}
+QPushButton#nav {text-align:left; padding:12px 12px; border-radius:9px;background:transparent;color:#aab5c9;border:1px solid transparent;}
 QPushButton#nav:hover {background:#1c2331;color:white;}
 QPushButton#compact:checked {background:#1e363a;color:#80eed8;border-color:#6be5cc;}
 QPushButton#nav:checked {background:#1e363a;color:#80eed8;}
 QPushButton:disabled, QPushButton#primary:disabled, QPushButton#record:disabled {color:#747f97;background:#212735;border-color:#282e3b;}
-QPushButton:focus, QComboBox:focus, QLineEdit:focus {border:1px solid #6be5cc;}
 QCheckBox {spacing:7px;color:#dce3f0;}
 QCheckBox::indicator {width:16px;height:16px;}
 QCheckBox::indicator:unchecked {border:1px solid #65718a;border-radius:5px;background:#101520;}
@@ -75,6 +73,13 @@ QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical {height:0;}
 QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical {background:transparent;}
 QToolTip {background:#2b3445;border:1px solid #536079;color:#fff;padding:4px;}
 QMessageBox {background:#161b29;}
+QPushButton:focus, QPushButton#record:focus, QPushButton#ghost:focus,
+QPushButton#compact:focus, QPushButton#nav:focus, QComboBox:focus, QLineEdit:focus,
+QSpinBox:focus, QDoubleSpinBox:focus, QPlainTextEdit:focus, QListWidget:focus {
+ border:1px solid #fff; outline:2px solid #ffcd76; outline-offset:1px;}
+QPushButton#primary:focus {border-color:#0f2328;outline:2px solid white;outline-offset:1px;}
+QCheckBox:focus {outline:2px solid #ffcd76;outline-offset:1px;}
+QSlider:focus::handle:horizontal {background:#ffcd76;border:2px solid white;}
 """
 
 
@@ -140,8 +145,10 @@ class Choice(QComboBox):
         event.ignore()
 
 
-def choice(layout, values, selected, change=None):
+def choice(layout, values, selected, change=None, *, name=None):
     c = Choice()
+    if name:
+        c.setAccessibleName(name)
     for val, title in values.items() if isinstance(values, dict) else ((i, str(i)) for i in values):
         c.addItem(title, val)
     c.setCurrentIndex(max(0, c.findData(selected)))

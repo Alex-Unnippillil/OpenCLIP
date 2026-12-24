@@ -18,6 +18,29 @@ from .encoding import PORTRAIT, frame_size, select_encoder
 from .mixer import mix_audio, resolve_mix, source_tracks
 
 
+def seek_cut(clip):
+    """Keep original timestamps until the trim, even on a coarse track time base."""
+    # Unindexed transport streams can seek past the last decodable keyframe.
+    # Decode a bounded lead-in. cut_clock and atrim still use the actual marks.
+    preroll = 10 if Path(clip["source"]).suffix.lower() == ".ts" else 0
+    seek = max(0, clip["start"] - preroll)
+    return ["-copyts", "-start_at_zero", "-noaccurate_seek", "-ss", f"{seek:.9f}"]
+
+
+def cut_clock(clip, fps):
+    """Sample the frame displayed at In, including a cut inside the final frame."""
+    # -noaccurate_seek retains the preceding keyframe and the picture active at In.
+    # Trim before resampling so no frame starting at or after Out can be held.
+    # Use microseconds for fractional ends. Offset one tick before rounding up
+    # so e.g. 2/30 -> 66667 us still lands on output frame 2, not frame 3.
+    end = f"trim=end_pts={round(clip['end'] * 1e6)}," if "end" in clip else ""
+    origin = round(clip["start"] * 1e6) + 1
+    return (
+        f"settb=AVTB,{end}setpts=PTS-{origin},fps={fps}:start_time=0:round=up:eof_action=pass,"
+        "tpad=stop_mode=clone:stop=2"
+    )
+
+
 def framing(ratio, short_side, portrait="crop", clip=None, *, still=False):
     if portrait not in PORTRAIT:
         raise ValueError("Invalid portrait framing")
@@ -162,7 +185,7 @@ def render(
     fps = int(edl["output_fps"])
     counts = list(frame_counts(edl["clips"], fps))
     expected = sum(counts) / fps
-    inputs, maps, sub_index = [], ["-map", "0:v:0", "-map", "0:a:0?"], 1
+    inputs, maps, sub_index = [], ["-map", "0:V:0", "-map", "0:a:0?"], 1
     if mix and audio:
         inputs, maps, sub_index = mix_audio(mix, expected)
     codec = edl.get("video_codec", "h264") if codec is None else codec
@@ -222,6 +245,8 @@ def render(
         for i, clip in enumerate(edl["clips"]):
             fit = framing(edl["aspect_ratio"], short_side, portrait, clip)
             source = sources[edl_path.parent / clip["source"]]
+            clock = cut_clock(clip, fps)
+            start, end = f"{clip['start']:.9f}", f"{clip['end']:.9f}"
             length = counts[i] / fps
             effects = transitions(edl["clips"], counts, i, fps)
             part = folder / f"part-{i}.mkv"
@@ -230,24 +255,21 @@ def render(
             args = [
                 *FFMPEG,
                 *LOCAL,
-                "-ss",
-                str(clip["start"]),
-                "-t",
-                str(clip["end"] - clip["start"]),
+                *seek_cut(clip),
                 "-i",
                 str(source.path),
             ]
             audio_maps = source_tracks(mix, source) if audio else []
             if "1:a:0" in audio_maps:
-                args += ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]
+                args += ["-itsoffset", start, "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]
             if direct:
                 args.extend(inputs)
             video_start = len(args)
             args += [
                 "-map",
-                "0:v:0",
+                "0:V:0",
                 "-vf",
-                f"{fit},setsar=1,fps={fps}:start_time=0,tpad=stop_mode=clone:stop=2{filters}{effects}",
+                f"{clock},{fit},setsar=1{filters}{effects}",
                 *encoder.args(),
             ]
             video_end = len(args)
@@ -255,7 +277,8 @@ def render(
                 args += [
                     *audio_maps,
                     "-af",
-                    "apad",
+                    f"atrim=start={start}:end={end},asetpts=PTS-{start}/TB,"
+                    "aresample=async=1:first_pts=0,apad",
                     "-ac",
                     "2",
                     "-ar",
@@ -286,9 +309,9 @@ def render(
                     "cuda",
                     *args[len(FFMPEG) : video_start],
                     "-map",
-                    "0:v:0",
+                    "0:V:0",
                     "-vf",
-                    f"scale_cuda={width}:{height}:format=nv12,setsar=1,fps={fps}:start_time=0,tpad=stop_mode=clone:stop=2",
+                    f"{clock},scale_cuda={width}:{height}:format=nv12,setsar=1",
                     "-c:v",
                     encoder.name,
                     "-bf",
@@ -384,10 +407,12 @@ def remux(source, output, controls=None):
                     "-i",
                     str(media.path),
                     "-map",
-                    "0:v:0",
+                    "0:V:0",
                     "-map",
                     "0:a?",
                     "-map_metadata",
+                    "-1",
+                    "-map_metadata:s",
                     "-1",
                     "-map_chapters",
                     "-1",

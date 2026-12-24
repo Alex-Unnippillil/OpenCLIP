@@ -8,7 +8,7 @@ from pathlib import Path
 from queue import Empty, SimpleQueue
 from time import perf_counter
 
-from PySide6.QtCore import QEvent, QSize, QTimer
+from PySide6.QtCore import QEvent, QSize, Qt, QTimer
 from PySide6.QtGui import QFont, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QBoxLayout,
@@ -164,6 +164,8 @@ class Window(QMainWindow):
         self.customize_button.setToolTip("Change appearance, layout, timeline and playback")
         self.locked.append(self.customize_button)
         self.import_button = button(top, " Import video", self.import_file, "", "import")
+        self.import_button.setShortcut(QKeySequence("Ctrl+I"))
+        self.import_button.setToolTip("Import a local recording or game events (Ctrl+I)")
         self.locked.append(self.import_button)
         self.stack = QStackedWidget()
         right.addWidget(self.stack, 1)
@@ -171,6 +173,13 @@ class Window(QMainWindow):
         footer = row(right)
         glyph(footer, "dot", size=16)
         self.status = text(footer, self.pref.warning or "Ready to capture", "sub", True)
+        self.status.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByKeyboard
+            | Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        self.status.setAccessibleDescription("Latest task status. Use Ctrl+C to copy.")
+        self.status_shortcut = QShortcut(QKeySequence("F6"), self)
+        self.status_shortcut.activated.connect(self.status.setFocus)
         footer.setStretchFactor(self.status, 1)
         self.play_export = button(
             footer,
@@ -304,6 +313,7 @@ class Window(QMainWindow):
         self.quality_label.setText(
             "Replay quality" if self.values["auto_light"] else "Auto + replay"
         )
+        self.quality_combo.setAccessibleName(self.quality_label.text())
         self.game_target.setToolTip(", ".join(games))
         if not self.busy:
             self.state.setText("READY")
@@ -340,7 +350,15 @@ class Window(QMainWindow):
         if key == "quality":
             self.quality_label = title
         bar.addStretch()
-        combo = choice(bar, choices, self.values[key], lambda value: self.update_pref(key, value))
+        name = {"quality": "Replay quality", "manual_quality": "Manual recording quality"}.get(
+            key, label
+        )
+        combo = choice(
+            bar, choices, self.values[key], lambda value: self.update_pref(key, value), name=name
+        )
+        title.setBuddy(combo)
+        if key == "quality":
+            self.quality_combo = combo
         combo.setFixedWidth(166)
         self.locked.append(combo)
         return combo
@@ -553,14 +571,17 @@ class Window(QMainWindow):
             top.addStretch()
             path = text(top, "", "small")
             path.setMaximumWidth(245)
-            button(top, "Customize", lambda k=key: self.edit_game(k), "ghost", "Editor")
+            button(
+                top, "Customize", lambda k=key: self.edit_game(k), "ghost", "Editor"
+            ).setAccessibleName(f"Customize {game.name}")
             bar = row(card, 18)
             bar.addSpacing(22)
             events = {label: check(bar, label, label in settings["events"]) for label in game.cues}
             bar.addStretch()
             self.game_rows[key] = (enabled, events, path)
             enabled.toggled.connect(lambda _checked, k=key: self.store_game(k))
-            for event in events.values():
+            for label, event in events.items():
+                event.setAccessibleName(f"{label} in {game.name}")
                 event.toggled.connect(lambda _checked, k=key: self.store_game(k))
             self.restore_game(key)
             if key in ("cs2", "dota"):
@@ -663,6 +684,7 @@ class Window(QMainWindow):
         )
         bar = row(form)
         path = QLineEdit(item["path"])
+        path.setAccessibleName("Game executable")
         path.setPlaceholderText(GAMES[key].exe or "Select a game executable")
         bar.addWidget(path)
 
@@ -684,6 +706,7 @@ class Window(QMainWindow):
             )
             bar = row(form)
             root = QLineEdit(self.values["league_root"])
+            root.setAccessibleName("League score certificate")
             root.setReadOnly(True)
             root.setPlaceholderText("Off  ·  Visual detection only")
             bar.addWidget(root, 1)
@@ -707,13 +730,16 @@ class Window(QMainWindow):
             bar = row(form)
             text(bar, label).setMinimumWidth(100)
             fields[label] = QLineEdit(cues)
+            fields[label].setAccessibleName(f"Text cues for {label}")
             bar.addWidget(fields[label])
         bar = row(form, 5)
         text(bar, "OCR area")
-        zone = choice(bar, list(ZONES), item["zone"])
+        zone = choice(bar, list(ZONES), item["zone"], name="HUD detection area")
         confirm = check(bar, "Confirm twice", item["confirm"])
         text(bar, "Cooldown (s)")
-        cooldown = choice(bar, list(map(str, COOLDOWNS)), str(item["cooldown"]))
+        cooldown = choice(
+            bar, list(map(str, COOLDOWNS)), str(item["cooldown"]), name="Cooldown in seconds"
+        )
         error = text(form, "", "watch", True)
 
         def save():
@@ -893,6 +919,7 @@ class Window(QMainWindow):
             },
             self.values["input_id"],
             lambda v: self.update_pref("input_id", v),
+            name="Recording audio input",
         )
         self.devices.setMinimumWidth(240)
         button(bar, "Find inputs", self.list_devices)
@@ -974,6 +1001,17 @@ class Window(QMainWindow):
         text(top, "Local checks", "headline")
         top.addStretch()
         button(top, "Diagnostics   Ctrl+Shift+D", self.debug, "compact", "System")
+        self.media_button = button(card, "Test MP4 export", self.test_media, "compact")
+        self.media_result = text(
+            card,
+            "Check FFmpeg and ffprobe with a temporary silent video. No recording or download.",
+            "sub",
+            True,
+        )
+        self.media_result.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByKeyboard
+            | Qt.TextInteractionFlag.TextSelectableByMouse
+        )
         text(
             card,
             "Inspect task timings, capture warnings and preview performance. Enable the live bar in Customize.",
@@ -1012,12 +1050,28 @@ class Window(QMainWindow):
         self.locked.extend((self.speed_quality, self.speed_button))
         bar.addStretch()
         self.log = QPlainTextEdit()
+        self.log.setAccessibleName("Local check results and error details")
         self.log.setReadOnly(True)
         self.log.setMinimumHeight(345)
         self.log.setPlaceholderText(
             "Hardware and model reports appear here. Advanced tools open the classic interface for OpenVINO, DXCam, motion and audio scoring."
         )
         card.addWidget(self.log)
+
+    def test_media(self):
+        from ..doctor import media_check
+
+        def done(result):
+            if result["passed"]:
+                message = "MP4 check passed. " + result["detail"]
+            else:
+                message = "MP4 check failed. " + result["action"]
+            self.media_result.setText(message)
+            self.status.setText(message)
+            self.log.setPlainText(message + ("\n" + result["error"] if "error" in result else ""))
+            self.media_result.setFocus()
+
+        self.run("Checking", media_check, done)
 
     def measure_speed(self):
         from ..benchmark import benchmark, describe
@@ -1068,6 +1122,8 @@ class Window(QMainWindow):
 
         def loaded(result):
             self.ready(result)
+            if self.library.draft_failed:
+                return
             self.status.setText(
                 "Demo ready. Play the sequence, try AI director or export your own cut."
             )
@@ -1104,8 +1160,10 @@ class Window(QMainWindow):
                 **{k: g.name for k, g in GAMES.items()},
             },
             "full",
+            name="Import mode",
         )
         marks = QLineEdit()
+        marks.setAccessibleName("Optional marks in seconds, separated by commas")
         marks.setPlaceholderText("Optional marks in seconds, e.g. 15, 56.5")
         marks.setEnabled(False)
         mode.currentIndexChanged.connect(
@@ -1309,8 +1367,10 @@ class Window(QMainWindow):
                 "openclip": "Also match a scene · local OpenCLIP",
             },
             "manual",
+            name="Replay trigger",
         )
         prompt = QLineEdit()
+        prompt.setAccessibleName("Optional scene description")
         prompt.setMaxLength(180)
         prompt.setPlaceholderText("Optional scene, e.g. a victory screen")
         form.addWidget(prompt)
@@ -1669,6 +1729,18 @@ class Window(QMainWindow):
             self.status.setText("Finalizing. Close again when the job finishes.")
             event.ignore()
             return
+        if not self.library.preserve_edit():
+            response = QMessageBox.question(
+                self,
+                "Unsaved edit",
+                "The latest changes could not be saved. Close and discard those changes? "
+                "Choose No to return to the editor and use Save a copy in a writable folder.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if response != QMessageBox.StandardButton.Yes:
+                event.ignore()
+                return
         self.tray.hide()
         self.obs.close()
         self.library.close()

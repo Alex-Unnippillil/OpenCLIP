@@ -32,5 +32,9 @@ try {
     foreach ($file in @('core.py','cinematic.py','director.py','profiles.py','vision_companion.py')) {
         if (!(Test-Path -LiteralPath (Join-Path 'studio' $file))) { throw "Missing Studio module $file" }
     }
-    Write-Host 'Ready. Ensure FFmpeg and ffprobe are on PATH, then launch Game-Clip-Master.cmd.'
+    & $py -m game_clip_master doctor --require-media
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Wheels installed. Fix the media tools, then retry .\.venv-gcm\Scripts\gcm.exe doctor --require-media in a new terminal.'
+    }
+    Write-Host 'Desktop and media check passed. Launch Game-Clip-Master.cmd.'
 } finally { Pop-Location }

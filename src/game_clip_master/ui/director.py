@@ -391,7 +391,8 @@ class Director(QDialog):
             for i, shot in enumerate(data["shots"]):
                 tl.clips[i] = tl.clips[i] | {"direction": shot["direction"]}
             self.editor.controls()
-            self.editor.flush_draft()
+            if not self.editor.flush_draft():
+                return
         app = self.app
         home = self.editor.folder
 

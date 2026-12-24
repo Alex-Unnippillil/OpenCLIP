@@ -19,8 +19,11 @@ class SequenceMap(QWidget):
         self.editor = editor
         self.setFixedHeight(64)
         self.setMouseTracking(True)
-        self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAccessibleName("Sequence in export order")
+        self.setAccessibleDescription(
+            "Left and Right step one frame. Up and Down select a cut. Home and End seek within it."
+        )
         self.setToolTip(
             "Gold marks show detected moments. Drag a handle to trim. Escape cancels. Ctrl+wheel zooms."
         )
@@ -85,7 +88,7 @@ class SequenceMap(QWidget):
         self.cancel()
         self.times = [0.0]
         for c in self.editor.timeline.clips:
-            self.times.append(self.times[-1] + c["end"] - c["start"])
+            self.times.append(self.times[-1] + (c["end"] - c["start"]))
         self.cues = list(sequence(self.editor.timeline.clips))
         self.magnify(self.zoom)
 
@@ -109,7 +112,7 @@ class SequenceMap(QWidget):
         fraction = 0.5 if anchor is None else anchor / max(1, self.width())
         self.zoom = max(1, min(64, value))
         self.pan.setMaximum(min(2147483647, round((self.times[-1] - self.span) * 1000)))
-        self.pan.setPageStep(round(self.span * 1000))
+        self.pan.setPageStep(min(2147483647, round(self.span * 1000)))
         self.pan.setSingleStep(max(1, round(self.span * 20)))
         self.pan.setValue(round((t - self.span * fraction) * 1000))
         self.pan.setVisible(self.zoom > 1)
@@ -184,15 +187,17 @@ class SequenceMap(QWidget):
                     p.setPen(accent)
                     p.setBrush(Qt.BrushStyle.NoBrush)
                     p.drawRoundedRect(x, 22, w, 36, 5, 5)
-            for cue in self.cues:
-                if cue.end > self.origin and cue.start < self.origin + self.span:
-                    p.fillRect(
-                        max(0, self.x(cue.start)),
-                        59,
-                        max(1, min(self.width(), self.x(cue.end)) - max(0, self.x(cue.start)) - 1),
-                        3,
-                        gold,
-                    )
+            first = bisect_right(self.cues, self.origin, key=lambda cue: cue.end)
+            for i in range(first, len(self.cues)):
+                cue = self.cues[i]
+                if cue.start >= self.origin + self.span:
+                    break
+                left = max(0, self.x(cue.start))
+                p.fillRect(left, 59, max(1, min(self.width(), self.x(cue.end)) - left - 1), 3, gold)
+            if self.hasFocus():
+                p.setPen(gold)
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawRoundedRect(self.rect().adjusted(0, 0, -1, -1), 4, 4)
             pos = self.x(self.playhead())
             p.fillRect(pos - 1, 16, 2, 42, QColor("white"))
             p.fillRect(pos - 4, 16, 8, 4, QColor("white"))
@@ -271,8 +276,21 @@ class SequenceMap(QWidget):
         self.update()
 
     def keyPressEvent(self, event):
-        if event.key() == Qt.Key.Key_Escape and self.drag:
+        key = event.key()
+        e = self.editor
+        if key == Qt.Key.Key_Escape and self.drag:
             self.cancel()
+        elif self.drag or not e.current() or event.modifiers() != Qt.KeyboardModifier.NoModifier:
+            super().keyPressEvent(event)
+        elif key in (Qt.Key.Key_Left, Qt.Key.Key_Right):
+            e.step(-1 if key == Qt.Key.Key_Left else 1)
+        elif key in (Qt.Key.Key_Up, Qt.Key.Key_Down):
+            dest = e.list.currentRow() + (-1 if key == Qt.Key.Key_Up else 1)
+            if 0 <= dest < e.list.count():
+                e.list.setCurrentRow(dest)
+        elif key in (Qt.Key.Key_Home, Qt.Key.Key_End):
+            bar = e.transport.scrub
+            bar.setValue(bar.minimum() if key == Qt.Key.Key_Home else bar.maximum())
         else:
             super().keyPressEvent(event)
 
