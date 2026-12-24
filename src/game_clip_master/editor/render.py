@@ -17,6 +17,8 @@ from .captions import sequence, write_subtitles
 from .encoding import PORTRAIT, frame_size, select_encoder
 from .mixer import mix_audio, resolve_mix, source_tracks
 
+ENCODE_TIMEOUT = 3600
+
 
 def seek_cut(clip):
     """Keep original timestamps until the trim, even on a coarse track time base."""
@@ -105,12 +107,12 @@ def transitions(clips, counts, i, fps):
 
 def encode(args, controls, elapsed, total, log):
     if controls is None:
-        run(args, 3600)
+        run(args, ENCODE_TIMEOUT)
         return
     if controls.stop.is_set():
         raise InterruptedError("Export cancelled")
     # A progress file avoids blocking on a pipe while the encoder is busy.
-    deadline = time.monotonic() + 3600
+    deadline = time.monotonic() + ENCODE_TIMEOUT
     with start_tool(
         [*args[:-1], "-progress", str(log), args[-1]],
         stderr=subprocess.PIPE,
@@ -261,7 +263,16 @@ def render(
             ]
             audio_maps = source_tracks(mix, source) if audio else []
             if "1:a:0" in audio_maps:
-                args += ["-itsoffset", start, "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]
+                # Keep synthetic tracks finite even when the muxer waits on a
+                # different stream before it can apply the output time limit.
+                args += [
+                    "-itsoffset",
+                    start,
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    f"anullsrc=r=48000:cl=stereo:d={length:.9f}",
+                ]
             if direct:
                 args.extend(inputs)
             video_start = len(args)
@@ -278,7 +289,7 @@ def render(
                     *audio_maps,
                     "-af",
                     f"atrim=start={start}:end={end},asetpts=PTS-{start}/TB,"
-                    "aresample=async=1:first_pts=0,apad",
+                    f"aresample=async=1:first_pts=0,apad=whole_dur={length:.9f}",
                     "-ac",
                     "2",
                     "-ar",

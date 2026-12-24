@@ -203,8 +203,8 @@ def execute(manifest,progress=lambda s:None,timeout=7200,paused=lambda:False):
     try:
         with lock.open("x") as f:
             f.write(str(time.time()))
-    except FileExistsError:
-        raise RuntimeError("Job locked. If a previous process crashed, verify it stopped before removing run.lock.")
+    except FileExistsError as exc:
+        raise RuntimeError("Job locked. If a previous process crashed, verify it stopped before removing run.lock.") from exc
     try:
         source=core.media_path(data["source"])
         inputs=Path(data["input_dir"]).resolve()
@@ -285,18 +285,27 @@ def replay_jobs():
     core.init()
     jobs=[]
     for path in core.MEDIA.iterdir():
-        if not path.is_file() or path.suffix.lower() not in core.EXT:
-            continue
         try:
-            meta=json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
+            sidecar = path.with_suffix(".json")
+            if (path.suffix.lower() not in core.EXT or path.is_symlink() or not path.is_file()
+                    or sidecar.is_symlink() or not sidecar.is_file() or sidecar.stat().st_size > 1_000_000):
+                continue
+            meta=json.loads(sidecar.read_text(encoding="utf-8-sig"))
+            if not isinstance(meta, dict) or not isinstance(meta.get("game"), str):
+                continue
             if meta.get("detection") not in ("zero-shot CLIP candidate","HUD template candidate","trained event candidate") or meta.get("game") not in profiles.PROFILES:
                 continue
-            if not isinstance(meta.get("candidate_event"),str):
+            if not isinstance(meta.get("candidate_event"),str) or not meta["candidate_event"].strip():
                 continue
-            jobs.append((path,meta))
-        except (OSError,ValueError,AttributeError):
+            after, score = meta.get("postroll_seconds", 3), meta.get("score", 0)
+            if type(after) not in (int, float) or not 0 <= after <= 10:
+                continue
+            if type(score) not in (int, float) or not 0 <= score <= 1:
+                continue
+            jobs.append((path.stat().st_mtime, path, meta))
+        except (OSError, ValueError, RecursionError):
             continue
-    return sorted(jobs,key=lambda pair:pair[0].stat().st_mtime)
+    return [(path, meta) for _, path, meta in sorted(jobs, key=lambda row: row[0])]
 
 def batch_replays(input_dir,output_dir,style,models,progress=lambda s:None,limit=10,**options):
     if not 1<=limit<=50:

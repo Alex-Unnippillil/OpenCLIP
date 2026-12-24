@@ -70,6 +70,8 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Show which worker or media process a stalled integration test is waiting on.
+faulthandler_timeout = 90
 pythonpath = ["src", "."]
 
 [tool.ruff]

@@ -87,7 +87,7 @@ def load(path):
         device=item.get("device","cpu")
         if device not in ("cpu","cuda","auto","ov:NPU","ov:CPU","ov:GPU"):
             raise ValueError("Unsupported inference device.")
-        def local(key,required=False):
+        def local(key,required=False, *, item=item, game=game):
             value=item.get(key,"")
             if not value:
                 if required:

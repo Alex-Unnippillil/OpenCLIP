@@ -24,7 +24,12 @@ class App(tk.Tk):
         self.geometry("1120x760")
         self.minsize(850, 620)
         self.configure(bg="#121825")
-        self.settings = core.load_settings()
+        self.settings_error = ""
+        try:
+            self.settings = core.load_settings()
+        except (OSError, ValueError, RecursionError) as exc:
+            self.settings = {}
+            self.settings_error = f"Could not load {core.CONFIG.name}. Game list changes are temporary. {exc}"
         self.recorder = core.Recorder()
         self.events = queue.Queue()
         self.busy = False
@@ -32,7 +37,7 @@ class App(tk.Tk):
         self.source = None
         self.game_paths = list(self.settings.get("games", []))
         self.job_id = ""
-        self.status = tk.StringVar(value="Ready | No cloud services required")
+        self.status = tk.StringVar(value=self.settings_error or "Ready | No cloud services required")
         self.theme()
         title = tk.Frame(self, bg="#121825")
         title.pack(fill="x", padx=22, pady=15)
@@ -142,7 +147,7 @@ class App(tk.Tk):
             if kind == "error":
                 messagebox.showerror("Local job failed", data)
             else:
-                self.guard(lambda: callback(data))
+                self.guard(lambda callback=callback, data=data: callback(data))
         self.after(100, self.poll)
 
     def home(self):
@@ -168,14 +173,18 @@ class App(tk.Tk):
         self.game_list = tk.Listbox(p, bg="#101824", fg="white", selectbackground="#315b83")
         self.game_list.pack(fill="both", expand=True)
         self.buttons(p, [("Add game EXE", self.add_game), ("Launch selected", self.run_game), ("Remove selected", self.remove_game)])
-        self.refresh_games()
+        self.refresh_games(save=False)
 
-    def refresh_games(self):
+    def refresh_games(self, save=True):
         self.game_list.delete(0,"end")
         for x in self.game_paths:
             self.game_list.insert("end",x)
         self.settings["games"] = self.game_paths
-        core.save_settings(self.settings)
+        if save:
+            if self.settings_error:
+                self.status.set(self.settings_error)
+            else:
+                core.save_settings(self.settings)
 
     def add_game(self):
         p = filedialog.askopenfilename(filetypes=[("Windows executables","*.exe")])

@@ -1,5 +1,7 @@
 # Windows installation and device acceptance
 
+**New to the editor?** [Choose one installation and make your first MP4](getting-started.md). For the changes in pull request #2, install the [review kit](getting-started.md#review-kit-with-the-fixes) or [review source](getting-started.md#source-checkout-with-the-fixes). Standalone releases built before the merge have the earlier controls.
+
 ## Windows setup
 
 1. Download [OpenCLIP-Setup-x64.exe](https://github.com/Alex-Unnippillil/OpenCLIP/releases/latest/download/OpenCLIP-Setup-x64.exe) from [this repository's latest release](https://github.com/Alex-Unnippillil/OpenCLIP/releases/latest). Use Windows 11 x64. The installer is unsigned. Follow your device's policy for unsigned programs. To check the download, compare the output of `Get-FileHash .\OpenCLIP-Setup-x64.exe -Algorithm SHA256` in PowerShell with the [published hash](https://github.com/Alex-Unnippillil/OpenCLIP/releases/latest/download/OpenCLIP-Setup-x64.exe.sha256) from the same release.
@@ -71,16 +73,25 @@ Reopen PowerShell. Confirm PATH points at the expected installation.
 Get-Command ffmpeg,ffprobe
 ffmpeg -version
 ffprobe -version
-nvidia-smi
 ```
 
 The [WinGet 9.1 manifest](https://github.com/microsoft/winget-pkgs/blob/master/manifests/g/Gyan/FFmpeg/9.1/Gyan.FFmpeg.installer.yaml) identifies the x64 Gyan build and its SHA-256. The Windows CI job checks that hash before unpacking the same archive. Use [FFmpeg 9.1](https://ffmpeg.org/download.html) or 8.1+ as a fallback. The Linux CI job exercises the distribution build as an additional compatibility check.
 
-Check the CUDA version advertised by the **driver** in `nvidia-smi`. The strict RTX check requires at least 13.2, a PyTorch CUDA build reporting 13.2, device capability (12, 0), and a correct synchronized GPU matrix product. [NVIDIA's CUDA 13.2 notes](https://docs.nvidia.com/cuda/archive/13.2.0/cuda-toolkit-release-notes/index.html) describe 580 as the 13.x minor-compatibility floor. A branch number alone is insufficient for this check. Update the signed NVIDIA driver if the advertised API is older. The installer leaves system drivers alone.
+**Optional NVIDIA target.** Check the CUDA version advertised by the **driver** in `nvidia-smi`. The strict RTX check requires at least 13.2, a PyTorch CUDA build reporting 13.2, device capability (12, 0), and a correct synchronized GPU matrix product. [NVIDIA's CUDA 13.2 notes](https://docs.nvidia.com/cuda/archive/13.2.0/cuda-toolkit-release-notes/index.html) describe 580 as the 13.x minor-compatibility floor. A branch number alone is insufficient for this check. Update the signed NVIDIA driver if the advertised API is older. The installer leaves system drivers alone.
 
 ## Provision the engine
 
-From the repository root, use the installer. It defaults to Python 3.12, accepts `-PythonVersion 3.11` or `-PythonVersion 3.13` and reuses an existing engine environment.
+From the repository root, use the installer. It defaults to Python 3.12, accepts `-PythonVersion 3.11` or `-PythonVersion 3.13` and reuses an existing engine environment. First verify both media tools above. Install Python with Tcl/Tk and the `py` launcher. The basic desktop requires no ML models or CUDA installation.
+
+```powershell
+.\tools\Install-GCM.ps1
+$gcm = ".\.venv-gcm\Scripts\gcm.exe"
+& $gcm doctor --require-media
+```
+
+Expect `media_check.passed` to be true and a zero exit code. This check creates, inspects and decodes a temporary silent H.264/AAC MP4. Plain `doctor` prints an inventory. A false `target_ready` concerns the optional accelerator target only. For a managed desktop use **System → Test MP4 export**. A failed media check after the wheels install can be retried with the same doctor command once the tools are available. Reopen PowerShell after a PATH change. Use `.\Game-Clip-Master.cmd` to launch.
+
+For tests add `-Dev`. For the specific RTX 5080 and Intel OpenVINO development setup below, verify driver readiness first. `-Cuda` includes a strict target test and a large download.
 
 ```powershell
 .\tools\Install-GCM.ps1 -Cuda -OpenVINO -Dev

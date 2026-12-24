@@ -50,6 +50,33 @@ def settle(w):
         time.sleep(0.01)
 
 
+def test_library_search_reuses_names_until_collection_changes(desktop, monkeypatch):
+    from game_clip_master.storage import Store
+
+    lib = desktop.library
+    rows = [
+        dict(source=f"folder/Match {n}.mp4", label="Straße", path=f"saved/play{n}.mp4")
+        for n in range(12)
+    ]
+    monkeypatch.setattr(Store, "library", lambda self, archived: rows.copy())
+    monkeypatch.setattr(lib, "draw", lambda: None)
+    lib.refresh()
+    assert lib.filtered is lib.items and lib.search_keys is None
+    lib.search.setText(" STRASSE ")
+    keys = lib.search_keys
+    lib.turn(1)
+    assert lib.page == 1 and len(lib.filtered) == 12
+    lib.search.setText("match 7.")
+    assert lib.page == 0 and lib.filtered == [rows[7]] and lib.search_keys is keys
+    lib.search.setText("play7.mp4")
+    assert lib.filtered == [rows[7]]
+    del rows[7]
+    lib.refresh()
+    assert lib.filtered == [] and lib.search_keys is not keys
+    lib.search.clear()
+    assert lib.filtered is lib.items and len(lib.items) == 11
+
+
 def test_desktop_keyboard_controls_and_input_names(desktop, tmp_path, sample):
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest

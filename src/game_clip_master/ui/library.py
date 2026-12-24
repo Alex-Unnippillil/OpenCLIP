@@ -70,6 +70,8 @@ class Library:
         self.frame_key = None
         self.grid_columns = 3
         self.items = []
+        self.filtered = self.items
+        self.search_keys = None
         self.page = 0
 
     @property
@@ -98,19 +100,33 @@ class Library:
         self.next = button(bar, "Next", lambda: self.turn(1))
 
     def turn(self, n):
-        self.page = max(0, self.page + n)
+        self.page = max(0, min((len(self.filtered) - 1) // 9, self.page + n))
         self.draw()
 
     def refresh(self):
         try:
             with Store(self.folder) as store:
                 self.items = store.library(bool(self.archive_filter.currentData()))
+            self.search_keys = None
             self.filter()
         except Exception as exc:
             self.app.status.setText(str(exc))
 
     def filter(self):
         self.page = 0
+        query = self.search.text().strip().casefold()
+        self.filtered = self.items
+        if query:
+            # Names can be expensive to extract for a long recording history.
+            # Build the keys once per collection, only when the user searches.
+            if self.search_keys is None:
+                self.search_keys = [
+                    f"{Path(i['source']).name} {i['label']} {Path(i['path']).name}".casefold()
+                    for i in self.items
+                ]
+            self.filtered = [
+                item for item, key in zip(self.items, self.search_keys, strict=True) if query in key
+            ]
         self.draw()
 
     def draw(self):
@@ -120,13 +136,7 @@ class Library:
                 del self.pending[future]
         clear(self.grid)
         archived = self.archive_filter.currentData()
-        query = self.search.text().strip().casefold()
-        self.filtered = [
-            item
-            for item in self.items
-            if query
-            in f"{Path(item['source']).name} {item['label']} {Path(item['path']).name}".casefold()
-        ]
+        query = self.search.text().strip()
         total = len(self.filtered)
         self.action.setText("Restore all" if archived else "Archive all")
         self.action.setEnabled(bool(total) and not query)

@@ -3,6 +3,13 @@ import subprocess
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def short_export_deadline(monkeypatch):
+    # Synthetic cuts last only a few seconds. Report a stalled FFmpeg call
+    # in its own test, before a CI job timeout discards the failure details.
+    monkeypatch.setattr("game_clip_master.editor.render.ENCODE_TIMEOUT", 45)
+
+
 @pytest.fixture
 def sample(tmp_path):
     def create(name="source.mp4", audio=True):
