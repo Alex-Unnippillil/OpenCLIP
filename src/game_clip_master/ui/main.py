@@ -78,7 +78,7 @@ def clock(seconds):
 
 
 class Window(QMainWindow):
-    version = "0.12.0"
+    version = "0.13.0"
 
     def __init__(self, home, *, safe=False):
         super().__init__()
@@ -375,6 +375,14 @@ class Window(QMainWindow):
         self.elapsed = text(bar, "00:00:00", "timecode")
         self.elapsed.hide()
         bar.addStretch()
+        self.pc_button = button(bar, "Check this PC", self.check_pc, "compact", "System")
+        self.resume_button = button(bar, "Resume draft", self.library.resume, "compact")
+        self.resume_button.setToolTip("Open the most recent usable autosave from this library")
+        self.locked.append(self.resume_button)
+        self.pc_button.setToolTip(
+            "Test MP4, encoders and available OpenVINO devices without recording"
+        )
+        self.locked.append(self.pc_button)
         self.stash_button = button(bar, "Run in background", self.tray.stash, "compact", "tray")
         self.stash_button.hide()
         self.capture_title = text(left, "Capture highlights", "hero")
@@ -1001,10 +1009,14 @@ class Window(QMainWindow):
         text(top, "Local checks", "headline")
         top.addStretch()
         button(top, "Diagnostics   Ctrl+Shift+D", self.debug, "compact", "System")
-        self.media_button = button(card, "Test MP4 export", self.test_media, "compact")
+        checks = row(card)
+        button(checks, "Check this PC", self.check_pc, "compact")
+        self.media_button = button(checks, "Test MP4 export", self.test_media, "compact")
+        checks.addStretch()
         self.media_result = text(
             card,
-            "Check FFmpeg and ffprobe with a temporary silent video. No recording or download.",
+            "Check this PC tests video encoders, MP4 and available OpenVINO devices. "
+            "For a quick test, choose Test MP4 export. Neither test records or downloads.",
             "sub",
             True,
         )
@@ -1019,20 +1031,7 @@ class Window(QMainWindow):
             True,
         )
         bar = row(card)
-        for title, args in [
-            ("Check hardware", ["doctor", "--probe-encoders"]),
-            ("Verify models", ["models", "--verify"]),
-        ]:
-
-            def run(args=args):
-                opts = cli.parser().parse_args([*args, "--home", str(self.pref.home)])
-                self.run(
-                    "Checking",
-                    lambda: cli.execute(opts),
-                    lambda d: self.log.setPlainText(json.dumps(d, indent=2)),
-                )
-
-            button(bar, title, run)
+        button(bar, "Verify models", self.verify_models)
         button(bar, "Advanced tools", self.advanced)
         bar.addStretch()
         card = panel(layout, pad=15, gap=9)
@@ -1057,6 +1056,33 @@ class Window(QMainWindow):
             "Hardware and model reports appear here. Advanced tools open the classic interface for OpenVINO, DXCam, motion and audio scoring."
         )
         card.addWidget(self.log)
+
+    def verify_models(self):
+        opts = cli.parser().parse_args(["models", "--verify", "--home", str(self.pref.home)])
+        self.run(
+            "Checking",
+            lambda: cli.execute(opts),
+            lambda d: self.log.setPlainText(json.dumps(d, indent=2)),
+        )
+
+    def check_pc(self):
+        from ..doctor import describe_pc, pc_check
+
+        self.show_page("System")
+        self.media_result.setText("Checking local video and acceleration. This can take a minute.")
+        self.log.clear()
+
+        def done(result):
+            headline, summary = describe_pc(result)
+            self.log.setPlainText(
+                summary + "\n\nTechnical details\n" + json.dumps(result, indent=2)
+            )
+            self.media_result.setText(headline + " Full results are below Export performance.")
+            self.status.setText(headline)
+            if self.stack.currentWidget() is self.views["System"]:
+                self.media_result.setFocus()
+
+        self.run("Checking", pc_check, done)
 
     def test_media(self):
         from ..doctor import media_check
@@ -1104,13 +1130,14 @@ class Window(QMainWindow):
         path = QFileDialog.getExistingDirectory(
             self, "Choose library folder", self.values["folder"]
         )
-        if path:
+        if path and self.library.preserve_edit():
             try:
                 with Store(path):
                     pass
                 if self.update_pref("folder", path):
+                    self.library.switch_folder()
                     self.status.setText(
-                        "Library switched. Existing files remain in the previous folder."
+                        "Library switched. New drafts save here. Existing recordings stay in place."
                     )
             except Exception as exc:
                 self.status.setText(str(exc))
@@ -1475,6 +1502,8 @@ class Window(QMainWindow):
     def set_busy(self):
         for widget in self.locked:
             widget.setDisabled(bool(self.busy))
+        self.pc_button.setVisible(not self.busy)
+        self.resume_button.setVisible(not self.busy)
         for name in ("Game events", "Settings", "Editor", "System"):
             self.nav[name].setDisabled(bool(self.busy))
             self.views[name].setDisabled(bool(self.busy))

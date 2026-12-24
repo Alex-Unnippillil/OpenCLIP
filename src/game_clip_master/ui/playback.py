@@ -223,6 +223,8 @@ class Transport:
         if self.playing:
             self.pause()
             return
+        if not self.editor.trim():
+            return
         try:
             path = local_path(local_path(c["source"]).resolve(strict=True))
             if path.suffix.lower() not in VIDEO or not path.is_file():

@@ -36,6 +36,11 @@ def parser():
         "--probe-encoders", action="store_true", help="Try each encoder on synthetic 1080p30 frames"
     )
     health.add_argument(
+        "--probe-devices",
+        action="store_true",
+        help="Run a small calculation on each detected OpenVINO device without downloading models",
+    )
+    health.add_argument(
         "--require-media",
         action="store_true",
         help="Test a temporary H.264/AAC MP4 and fail if encoding, probing or decoding fails",
@@ -235,7 +240,10 @@ def execute(args, controls=None):
         }
     if args.command == "doctor":
         checks = {"media_check": doctor.media_check()} if args.require_media else {}
-        return checks | doctor.report(args.probe_encoders) | {"models": inventory(args.home)}
+        checks.update(doctor.report(args.probe_encoders))
+        if args.probe_devices:
+            checks["openvino_trials"] = doctor.device_trials(checks["openvino_devices"])
+        return checks | {"models": inventory(args.home)}
     if args.command == "models":
         return inventory(args.home, args.verify)
     if args.command == "history":

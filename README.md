@@ -6,15 +6,14 @@ Turn a recording into a highlight reel on your PC. **Game Clip Master** is the m
 
 ## Start on Windows 11
 
-| Choose one | What to do |
-| --- | --- |
-| Try the review build | Follow the [review kit instructions](docs/getting-started.md#review-kit-with-the-fixes) for [PR #2](https://github.com/Alex-Unnippillil/OpenCLIP/pull/2). Extract the whole artifact before running **Setup.exe**. |
-| Install a published build | Download [OpenCLIP-Setup-x64.exe](https://github.com/Alex-Unnippillil/OpenCLIP/releases/latest/download/OpenCLIP-Setup-x64.exe) from [Releases](https://github.com/Alex-Unnippillil/OpenCLIP/releases/latest) and compare its [SHA-256](https://github.com/Alex-Unnippillil/OpenCLIP/releases/latest/download/OpenCLIP-Setup-x64.exe.sha256). Earlier releases lack the review changes. |
-| Work from source | Use [Python 3.12 x64 and PowerShell](docs/getting-started.md#source-checkout-with-the-fixes). Keep the two applications in separate environments. |
+**[Download the Windows x64 installer](https://github.com/Alex-Unnippillil/OpenCLIP/releases/latest/download/OpenCLIP-Setup-x64.exe)** · [SHA-256](https://github.com/Alex-Unnippillil/OpenCLIP/releases/latest/download/OpenCLIP-Setup-x64.exe.sha256) · [Release details](https://github.com/Alex-Unnippillil/OpenCLIP/releases/latest)
 
-The installers are unsigned. Follow your device policy. Setup can require internet for missing prerequisites. The [Windows guide](docs/windows.md) covers offline installation, optional hardware, recovery and opt-in updates.
+1. [Verify the download](docs/getting-started.md#published-installer), close older builds and run **OpenCLIP-Setup-x64.exe**. The unsigned installer includes Python and the desktop. It can need internet for FFmpeg and ffprobe. Follow your device policy.
+2. Open **Game Clip Master** from Start. Look for **0.13.0** or later. Click **Check this PC**. A passing MP4 test with CPU encoding is enough to get started. You can leave recording, models and updates off.
+3. Choose **Capture → Try demo**. Set the first cut to **In 1** and **Out 3**. Choose **Apply**, preview with **Ctrl+P** and export a new MP4 with **Ctrl+E**. [Follow the ten-second example](docs/getting-started.md#3-make-your-first-edit) for exact settings.
+4. Press **Ctrl+S** to save a named edit. To continue an autosaved edit later, use **Capture → Resume draft**. Keep the original recordings.
 
-**First run.** Open Game Clip Master. On the review build, choose **System → Test MP4 export**. Select **Capture → Try demo**. Trim the first cut to seconds 1 through 3 and choose **Apply**. Preview with **Ctrl+P** and export to a new MP4. [Follow the ten-second example](docs/getting-started.md#3-make-your-first-edit) for exact settings and how to reopen an edit.
+**Other installation options** · [Source checkout](docs/getting-started.md#source-checkout) · [Offline kit](docs/windows.md#install-the-offline-kit) · [Recovery and updates](docs/windows.md#if-the-desktop-fails-to-open)
 
 ![Capture page with manual recording, automatic game clips and instant replay](docs/screens/capture.png)
 

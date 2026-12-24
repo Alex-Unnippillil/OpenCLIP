@@ -32,6 +32,17 @@ High means a credible risk of losing work, an unusable installation or incorrect
 | Medium | Repainting scanned every caption. Paging or resizing rebuilt all searchable filenames. Studio probed the same recording for each montage segment, sometimes encoding earlier clips before finding an invalid later one. | [Timeline](../src/game_clip_master/ui/sequence.py) seeks to the visible cues by binary search. Library loading avoids one intermediate row list and only builds case-folded search keys when needed. [Search test](../tests/test_workspace.py) checks Unicode, paging and refresh. [Studio](../studio/test_reliability.py) probes once and validates the full queue before encoding. |
 | Medium | The README repeated three starts and sent new users to an old feature branch. Setup mixed a required media check with an optional hardware target. Studio documentation contradicted implemented model and test paths. | [README](../README.md) now leads to one [walkthrough](getting-started.md). It distinguishes installer, review kit and source, names expected results and documents keyboard use, storage, backup and recovery. [Studio architecture](../studio/ARCHITECTURE.md) describes current interfaces. |
 
+## Release candidate 0.13.0
+
+| Impact | What failed | Correction and verification |
+| --- | --- | --- |
+| High | Typing In or Out then changing cuts, saving or exporting without Apply could lose the trim or render the previous interval. | [Desktop tests](../tests/test_workspace.py) cover row changes, invalid points, Esc, undo, Ctrl+S and direct MP4 export. Unchanged bounds keep their original precision. Mouse and numeric trims share duration validation. The [installed desktop exercise](../tools/windows_check.py) enters the bounds directly. |
+| High | Changing libraries could keep autosave aimed at the old folder. A missing recording could replace a usable open project. Broken drafts could crowd out valid entries. | [Editor](../src/game_clip_master/ui/library.py) saves pending edits before switching, moves future drafts to the chosen library and checks referenced files before replacing a timeline. Resume skips invalid drafts. Tests include eleven malformed entries and a missing source. |
+| Medium | An installed FFmpeg executable could lack the required codecs. The installer would skip the private copy and fail later. | [Setup](../tools/setup_windows.py) checks for exact libx264 and AAC entries and a responding ffprobe before reusing either. [Tests](../tests/test_setup.py) exercise real tools, a timeout, a misleading encoder name and an incorrect download checksum. The managed launch still runs an end-to-end media check. |
+| Medium | Repeated encoder negotiation could retry software for every failed hardware probe or reuse stale results. A listed inference device might not work. | [PC checks](../src/game_clip_master/doctor.py) try each available encoder once, reset cached selections and distinguish actual passes from fallback. [Plugin checks](../src/game_clip_master/vision/openvino.py) compile and validate a small graph in an isolated worker on each named device. [Tests](../tests/test_media_check.py) cover software failure, optional device failure and a real CPU plugin. |
+
+The local PC check passed H.264/AAC, libx264 at 1080p30 and OpenVINO on CPU. No physical NVIDIA or Intel NPU result was available. Repeated the guide with the Apply step omitted and Ctrl+S for saving. The ten-second export still had 300 frames and audio and decoded without errors. The six-page offscreen layout check ran at Qt scale factors 1, 1.5 and 2. Physical display and screen-reader checks remain separate.
+
 ## Measurements and test design
 
 - **Baseline on Linux.** In isolated Python 3.12 environments, 220 Game Clip Master tests passed, one classic Tk test required a display, and 27 Studio tests passed. The baseline passed despite the edge cases above. The main local test environment used FFmpeg/ffprobe 7.1.6. Windows CI uses the project's specified FFmpeg build.
@@ -45,7 +56,7 @@ High means a credible risk of losing work, an unusable installation or incorrect
 
 ### Repeat the automated checks
 
-From a fresh [Windows source checkout](getting-started.md#source-checkout-with-the-fixes) with FFmpeg and ffprobe on PATH, use separate environments. Stop on a nonzero exit. Keep the dry-run media and logs in local temporary folders.
+From a fresh [Windows source checkout](getting-started.md#source-checkout) with FFmpeg and ffprobe on PATH, use separate environments. Stop on a nonzero exit. Keep the dry-run media and logs in local temporary folders.
 
 ```powershell
 .\tools\Install-GCM.ps1 -Dev -OpenVINO

@@ -219,6 +219,8 @@ class SequenceMap(QWidget):
     def mousePressEvent(self, event):
         if not self.times or event.button() != Qt.MouseButton.LeftButton:
             return
+        if not self.editor.trim():
+            return
         x = event.position().x()
         i, mode = self.hit(x, event.position().y())
         self.editor.transport.pause(False)
@@ -304,9 +306,7 @@ class SequenceMap(QWidget):
         try:
             if mode in ("start", "end") and abs(x - origin) >= 2:
                 start, end = self.bounds(x)
-                if end - start < 1 / e.fps.currentData() - 1e-7:
-                    raise ValueError("Keep at least one frame in the cut.")
-                e.timeline.trim(i, start, end)
+                e.trim_cut(i, start, end)
                 e.rebuild(
                     i,
                     round(

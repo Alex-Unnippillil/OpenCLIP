@@ -7,7 +7,7 @@ Independent Windows desktop application for local gaming/media workflows. No Len
 ## Install and start (Windows 11)
 
 1. Install Python 3.12 (including Tcl/Tk), Git and FFmpeg with ffprobe on PATH.
-2. From the repository root in a complete [source checkout](../docs/getting-started.md#source-checkout-with-the-fixes), open PowerShell. Close any active Game Clip Master virtual environment. Use a machine that permits the setup script.
+2. From the repository root in a complete [source checkout](../docs/getting-started.md#source-checkout), open PowerShell. Close any active Game Clip Master virtual environment. Use a machine that permits the setup script.
 3. Run the commands below. Studio creates its own `studio\.venv`. The first install needs internet unless you have a local wheelhouse.
 
 ```powershell

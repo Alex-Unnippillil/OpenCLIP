@@ -244,10 +244,19 @@ def test_ffprobe_minimum_and_encoder_fallback(monkeypatch):
         lambda args, t: "ffmpeg version 9.1" if args[0] == "ffmpeg" else "ffprobe version 7.1",
     )
     monkeypatch.setattr(doctor, "encoders", lambda: ["h264_nvenc", "libx264"])
-    monkeypatch.setattr(doctor, "negotiate", lambda *args: ("libx264", ()))
+    attempted = []
+
+    def trial(name, *args):
+        attempted.append(name)
+        if name != "libx264":
+            raise RuntimeError("No hardware")
+
+    monkeypatch.setattr(doctor, "trial", trial)
     assert not doctor.ffmpeg()["supported"]
     results = doctor.encoder_trials()
     assert not results["h264_nvenc"]["passed"] and results["libx264"]["passed"]
+    assert results["h264_nvenc"]["selected"] == "libx264"
+    assert attempted == ["h264_nvenc", "libx264"]
 
 
 def test_cancellation_closes_media_and_records_status(sample, tmp_path):

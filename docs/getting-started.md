@@ -6,31 +6,31 @@ Make a ten-second MP4 from the built-in Skyline demo, then use the same steps on
 
 ## 1. Install one build
 
-**To try the changes in [pull request #2](https://github.com/Alex-Unnippillil/OpenCLIP/pull/2), choose the review kit or source instructions below.** A standalone installer from a release built before the merge has the earlier interface. The optional Gaming Studio app has a [separate setup](../studio/README.md#install-and-start-windows-11).
-
-### Review kit with the fixes
-
-1. Sign in to GitHub. Open [Game Clip Master CI for the review branch](https://github.com/Alex-Unnippillil/OpenCLIP/actions/workflows/ci.yml?query=branch%3Aaudit%2Feditor-reliability). Match the latest commit on the pull request to a **successful** run. Open its **Summary**.
-2. Under **Artifacts**, download **Game-Clip-Master-Windows-x64-Python312**. If it has expired, use the source instructions below. The separate Studio artifact has a different interface.
-3. In File Explorer, right-click the ZIP and select **Extract All**. Use a new local folder, for example `%USERPROFILE%\GCM-Review`. Keep the **tools** and **wheels** folders beside **Setup.exe**. Do not run it inside the ZIP.
-4. Stop any current recording, save your edit and close earlier Game Clip Master windows, including the tray app. Start **Setup.exe** from the extracted folder. This unsigned build requires a device that permits it. Leave organizational protections in place. Use an approved install method if Windows blocks it.
-5. Allow the installer to finish. The kit includes Python packages. Setup can need internet to get Python 3.12 x64 with Tcl/Tk and FFmpeg with ffprobe. For an offline PC, [prepare both tools before installing from the extracted folder](windows.md#install-the-offline-kit).
-6. Setup opens the app. For later launches, open **Game Clip Master** from Start. If you have several builds, close older instances first. Keep automatic updates off while reviewing a specific build.
+For most people, use the single Windows installer. The optional Gaming Studio app has a [separate setup](../studio/README.md#install-and-start-windows-11).
 
 ### Published installer
 
-Use this option for a released version. Check the commit on the [release page](https://github.com/Alex-Unnippillil/OpenCLIP/releases/latest) against the changes you need. Download **OpenCLIP-Setup-x64.exe** and its **.sha256** file. In PowerShell, open the folder containing the downloads and run the commands below.
+1. Save [OpenCLIP-Setup-x64.exe](https://github.com/Alex-Unnippillil/OpenCLIP/releases/latest/download/OpenCLIP-Setup-x64.exe) and the [matching SHA-256 file](https://github.com/Alex-Unnippillil/OpenCLIP/releases/latest/download/OpenCLIP-Setup-x64.exe.sha256) in the same folder. Use the same [release](https://github.com/Alex-Unnippillil/OpenCLIP/releases/latest) for both. You do not need a GitHub account, separate Python or a ZIP extractor.
+2. Open that folder in File Explorer. Right-click the background, choose **Open in Terminal** and use PowerShell. Run the following check.
 
 ```powershell
-Get-FileHash .\OpenCLIP-Setup-x64.exe -Algorithm SHA256
-Get-Content .\OpenCLIP-Setup-x64.exe.sha256
+$expected = ((Get-Content -Raw .\OpenCLIP-Setup-x64.exe.sha256).Trim() -split '\s+')[0]
+$actual = (Get-FileHash .\OpenCLIP-Setup-x64.exe -Algorithm SHA256).Hash
+if ($actual -ne $expected) { throw 'Checksum mismatch. Stop and download both files again.' }
+Write-Output 'Installer checksum matches'
 ```
 
-Compare all 64 hash characters, ignoring uppercase and lowercase. Stop if they differ. This checks the download against the published file. It does not certify the publisher. If allowed by your device policy, launch the unsigned installer. It includes its own Python and may download the media tools. Open **Game Clip Master** from Start. See [installation details and recovery](windows.md#windows-setup).
+3. Continue only if the checksum matches. The installer is unsigned. A matching checksum checks file integrity. Follow your device policy and leave organizational protections in place.
+4. Stop capture, back up named edits and close old Game Clip Master windows, including the tray app. Double-click **OpenCLIP-Setup-x64.exe**. It installs a private Python runtime and the desktop for your Windows account. Allow internet access for setup if FFmpeg or ffprobe is missing or incompatible.
+5. Select **Open Game Clip Master** when setup finishes. Use **Start → Game Clip Master** next time. Check for version **0.13.0** or later in the default sidebar. If an older shortcut opens, see [installation and recovery](windows.md#windows-setup). Continue to [step 2](#2-check-the-desktop).
 
-### Source checkout with the fixes
+### Windows kit
 
-Use this route for development, an expired kit or a reproducible command-line check. Install Git and Python 3.12 x64 with the `py` launcher and Tcl/Tk. Open PowerShell in a writable parent folder. Use a fresh directory so you keep any previous checkout.
+For offline installation, [prepare Python and the media tools](windows.md#install-the-offline-kit) in advance. For a candidate build, sign in to GitHub, open a successful [Game Clip Master CI run](https://github.com/Alex-Unnippillil/OpenCLIP/actions/workflows/ci.yml) and confirm its commit. In **Artifacts**, select **Game-Clip-Master-Windows-x64-Python312**. Use **Extract All** to an empty writable folder. Keep the tools and wheels beside **Setup.exe**, then run it from the extracted folder. The kit can need internet to install prerequisites. Leave automatic updates off while verifying a specific build.
+
+### Source checkout
+
+Use this route for development or a repeatable command-line check. Install Git and Python 3.12 x64 with the `py` launcher and Tcl/Tk. Open PowerShell in a writable parent folder. Use a fresh directory so you keep any previous checkout.
 
 ```powershell
 git --version
@@ -41,12 +41,12 @@ Get-Command ffmpeg,ffprobe
 Expect Git's version, **64** followed by a Tk version, and two executable paths. If either media tool is missing, [install FFmpeg](windows.md#verify-the-media-tools) and reopen PowerShell. If you already have the media tools, continue here.
 
 ```powershell
-git clone --branch audit/editor-reliability --single-branch https://github.com/Alex-Unnippillil/OpenCLIP.git OpenCLIP-review
-Set-Location .\OpenCLIP-review
+git clone https://github.com/Alex-Unnippillil/OpenCLIP.git
+Set-Location .\OpenCLIP
 .\tools\Install-GCM.ps1
 ```
 
-Wait for **Desktop and media check passed**. After this branch is merged and removed, use `main` in place of `audit/editor-reliability`. To check a specific revision, compare `git rev-parse HEAD` with the commit shown on GitHub. From the checkout root, launch the desktop.
+Wait for **Desktop and media check passed**. To check a specific revision, compare `git rev-parse HEAD` with the commit shown on GitHub. From the checkout root, launch the desktop.
 
 ```powershell
 .\Game-Clip-Master.cmd
@@ -56,7 +56,7 @@ For future launches, double-click **Game-Clip-Master.cmd**. Leave `.venv-gcm` in
 
 ## 2. Check the desktop
 
-1. In the review build choose **System → Test MP4 export**. The result should begin **MP4 check passed**. The app encodes a tiny silent H.264/AAC movie, inspects it, decodes it and removes the temporary files. This checks the media tools without touching a capture device. On an earlier release without this button, continue with the demo.
+1. Choose **Capture → Check this PC**. The System page opens. Wait for **MP4 passed** and an encoder name. A CPU result is fine. The test creates, inspects, decodes and deletes a temporary silent H.264/AAC movie. It also tries the encoders at 1080p30 and runs a small calculation on detected OpenVINO devices. Scroll below **Export performance** for separate results. No screen or microphone input is used. For a quicker repeat check, use **System → Test MP4 export**.
 2. Choose **Customize** at the top. For easier reading try **High contrast**, a larger text size and a labelled sidebar. Select **Apply changes**. Scroll vertically on smaller windows. **Tab** and **Shift+Tab** move between controls. **Space** activates a focused button.
 3. Under **Settings → Recording devices**, choose **Open library folder** to see the current location. Use **Change folder** if needed. Allow space for recordings, temporary previews and exports. A new location changes which library you see. Keep old recordings and their folders in place.
 4. Leave optional models and score services off until your first export succeeds. For a first run on an RTX 5080, the same CPU check is useful. You can use NVENC later without installing PyTorch.
@@ -64,19 +64,19 @@ For future launches, double-click **Game-Clip-Master.cmd**. Leave `.venv-gcm` in
 ## 3. Make your first edit
 
 1. Select **Capture → Try demo**. Wait for **Editor**. You should see **First light**, **Solar crossing** and **Night flight**. Each cut lasts four seconds.
-2. Click the first cut. Press **K** to play and **K** to pause. Select **First light** again. Set **In** to `1` and **Out** to `3`. Choose **Apply** before changing selections. These are times in the original recording.
+2. Click the first cut. Press **K** to play and **K** to pause. Select **First light** again. Set **In** to `1` and **Out** to `3`. Choose **Apply** to see the new length immediately. These are times in the original recording. Switching cuts, previewing or exporting also applies valid points. To cancel a pending trim, press **Esc** in either field.
 3. Keep the other two cuts unchanged. Your edit should now last **10 seconds**. To practise reordering, move the selected cut with **Ctrl+Down**, then restore it with **Ctrl+Z**.
 4. Set **Frame** to **16:9**, **FPS** to **30** and **Size** to **720**. Open the codec button beside **Preview**, initially **H.264 · Auto**. Choose **H.264** and **CPU**, then **Apply settings**. The expected output is 1280 × 720.
 5. Press **Ctrl+P** to render the entire sequence for review. Wait for **Sequence preview**, check both transitions and close the preview. Normal playback shows source footage. The rendered preview includes the chosen framing, style and mix at a lower resolution.
 
 ## 4. Save, reopen and export
 
-1. Choose **Save a copy** (**Ctrl+Shift+S**). Use a new file such as `Skyline-edit.json` in Documents. This edit list refers to local files. It cannot play by itself.
+1. Choose **Save a copy** (**Ctrl+S** or **Ctrl+Shift+S**). Use a new file such as `Skyline-edit.json` in Documents. This edit list refers to local files. It cannot play by itself.
 2. Choose **Open edit** (**Ctrl+O**) and reopen that JSON. Check the first cut still spans seconds 1 to 3. If anything is missing, verify the source files remain at their original paths.
 3. Choose **Export MP4** (**Ctrl+E**). Pick a new filename such as `Skyline-720p.mp4` in Videos. Wait for the completion message. **Stop** cancels a render.
 4. Select **Play export** or **Show folder**. Watch the beginning and both cut boundaries. The finished ten-second MP4 is the file to share. Check every visible screen area and listen to the audio before sharing it.
 
-**What to back up.** Close the app first. Keep the active library, source recordings, any added audio and named JSON edits together in your backup. The default data root is `%LOCALAPPDATA%\GameClipMaster`. The library uses `clips.sqlite3` and session folders. **Drafts** lists the ten most recent autosaves and opens their folder. Applied edits autosave after a short delay. A failed autosave keeps your changes open. Save a copy to another writable location before closing or changing projects.
+**What to back up.** Close the app first. Keep the active library, source recordings, any added audio and named JSON edits together in your backup. The default data root is `%LOCALAPPDATA%\GameClipMaster`. The library uses `clips.sqlite3` and session folders. **Capture → Resume draft** opens the newest usable autosave in this library. **Editor → Drafts** lists up to ten and opens the drafts folder. Damaged edits and drafts with missing recordings are skipped. Switching libraries keeps existing files in place and sends the next edit to the new drafts folder. Applied edits autosave after a short delay. A failed autosave keeps your changes open. Save a copy to another writable location before closing or changing projects.
 
 ## 5. Use your own footage
 
@@ -99,7 +99,9 @@ For future launches, double-click **Game-Clip-Master.cmd**. Leave `.venv-gcm` in
 
 | Symptom | What to do next |
 | --- | --- |
-| No **Test MP4 export** | Check the build. An earlier release can have the same version label. Match your kit to the review commit. |
+| No **Check this PC** | Close older builds and open the 0.13.0 or newer shortcut. Check **System** if you changed your startup page. |
+| A draft seems missing | Confirm the library path and restore moved recordings to their original locations. Try **Editor → Open edit** for a named JSON file. |
+| A trim prevents switching cuts | Set Out at least one frame after In and within the recording, or focus a time field and press **Esc**. |
 | Setup stops or the app closes | Check the [startup log and safe mode](windows.md#if-the-desktop-fails-to-open). A manually installed kit needs a fresh extraction if its environment was only partially installed. |
 | Media check fails | Read the result under **System**. Check both media tools, H.264 and AAC support, a writable temporary folder and free space. Reopen the app after a PATH change. |
 | PowerShell shows command information instead of a scan | Use the full path to `gcm.exe`. The bare name `gcm` is a PowerShell alias. |

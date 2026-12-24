@@ -11,7 +11,7 @@ $iscc = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Inno Setup 
 if (!(Test-Path $iscc)) { $iscc = (Get-Command iscc.exe).Source }
 $work = Join-Path $env:RUNNER_TEMP ("windows-" + [guid]::NewGuid().ToString('N').Substring(0,7))
 $stage = Join-Path $work 'payload'
-$test = Join-Path $work 'Trial install'
+$test = Join-Path $work ('Trial install ' + [char]0x00E9)
 New-Item -Path $work -ItemType Directory | Out-Null
 New-Item -Path $Destination -ItemType Directory | Out-Null
 python -I "$PSScriptRoot\windows_runtime.py" stage $kitPath $stage
@@ -34,7 +34,7 @@ Write-Host "Verified private media tools without system Python or FFmpeg on PATH
 $shell = New-Object -ComObject WScript.Shell
 $programs = [Environment]::GetFolderPath('Programs')
 $env:QT_QPA_PLATFORM = 'windows'
-foreach ($name in 'Game Clip Master','Game Clip Master - Safe mode') {
+foreach ($name in 'Game Clip Master','Game Clip Master - Safe mode','Game Clip Master - Restore original') {
     $link = $shell.CreateShortcut((Join-Path $programs "$name.lnk"))
     if ($link.TargetPath -ne "$test\.venv-gcm\Scripts\pythonw.exe") { throw "Broken shortcut $name" }
     $process = Start-Process -FilePath $link.TargetPath -WorkingDirectory $link.WorkingDirectory -ArgumentList ($link.Arguments + ' --smoke') -PassThru

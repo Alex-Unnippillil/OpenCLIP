@@ -52,3 +52,45 @@ def test_media_timeout_is_recoverable(monkeypatch):
 
     monkeypatch.setattr(doctor, "check_media", timeout)
     assert not doctor.media_check()["passed"]
+
+
+def test_encoder_errors_cannot_claim_a_fallback(monkeypatch):
+    def fail(*args):
+        raise RuntimeError("Encode failed")
+
+    monkeypatch.setattr(doctor, "trial", fail)
+    trials = doctor.encoder_trials(["libx264", "h264_nvenc"])
+    assert all(not trial["passed"] and "selected" not in trial for trial in trials.values())
+    assert "Not included" in trials["av1_nvenc"]["error"]
+    headline, summary = doctor.describe_pc(
+        {
+            "media_check": {"passed": True},
+            "encoder_trials_1080p30": trials,
+            "cuda": {},
+            "nvidia_driver": {},
+            "openvino_trials": {},
+        }
+    )
+    assert "No H.264" in headline and "no device tested" in summary
+
+
+def test_device_trials_continue_after_plugin_failure(monkeypatch):
+    from game_clip_master.vision import openvino
+
+    def check(name):
+        if name == "NPU":
+            raise TimeoutError("Device stalled")
+
+    monkeypatch.setattr(openvino, "test_device", check)
+    trials = doctor.device_trials(["NPU", "CPU"])
+    assert trials["CPU"]["passed"] and not trials["NPU"]["passed"]
+    assert "Device stalled" in trials["NPU"]["error"]
+    assert doctor.device_trials({"error": "Discovery failed"}) == {}
+
+
+def test_doctor_probes_installed_cpu_plugin(tmp_path, capsys):
+    pytest.importorskip("openvino")
+    assert cli.main(["doctor", "--probe-devices", "--home", str(tmp_path)]) == 0
+    checks = json.loads(capsys.readouterr().out)
+    assert checks["openvino_trials"]["CPU"]["passed"], checks["openvino_trials"]
+    assert "encoder_trials_1080p30" not in checks

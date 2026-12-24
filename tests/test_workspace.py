@@ -410,3 +410,134 @@ def test_debug_failure_and_cache_reset_preserve_edit(desktop, sample):
     assert json.loads(report)["recent"][0]["category"] == "ValueError"
     assert "private recording path" not in report
     w.debug_panel.close()
+
+
+def test_desktop_pc_check_returns_readable_results(desktop, monkeypatch):
+    from game_clip_master import doctor
+
+    result = {
+        "media_check": {"passed": True},
+        "encoder_trials_1080p30": {
+            "h264_nvenc": {"passed": False, "selected": "libx264"},
+            "libx264": {"passed": True, "selected": "libx264"},
+        },
+        "nvidia_driver": {},
+        "cuda": {},
+        "openvino_trials": {"CPU": {"passed": True}, "NPU": {"passed": False}},
+    }
+    monkeypatch.setattr(doctor, "pc_check", lambda: result)
+    desktop.pc_button.click()
+    settle(desktop)
+    assert desktop.heading.text() == "System"
+    assert "CPU (libx264)" in desktop.media_result.text()
+    details = desktop.log.toPlainText()
+    assert "h264_nvenc · unavailable" in details
+    assert "OpenVINO NPU · test failed" in details
+    assert "OpenVINO CPU · test passed" in details
+    assert desktop.pc_button.isEnabled() and desktop.resume_button.isEnabled()
+
+
+def test_trim_follows_selected_cut_without_rounding_unedited_end(desktop, sample, tmp_path):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    lib = desktop.library
+    video = sample()
+    plan = tmp_path / "inputs.json"
+    clips = [
+        dict(source=str(video), start=0, end=1.23456),
+        dict(source=str(video), start=1.5, end=3),
+    ]
+    save(plan, dict(project="bounds", clips=clips, aspect_ratio="16:9", output_fps=30))
+    assert lib.load(plan)
+    settle(desktop)
+    lib.fields[0].setValue(0.5)
+    lib.list.setCurrentRow(1)
+    assert lib.timeline.clips[0]["start"] == 0.5
+    assert lib.timeline.clips[0]["end"] == 1.23456
+    assert "0.73 s" in lib.list.item(0).text() and "2.23 seconds" in lib.total.text()
+    assert lib.list.currentRow() == 1 and lib.current()["start"] == 1.5
+    lib.transport.scrub.setValue(lib.transport.scrub.maximum())
+    lib.mark(1)
+    assert not lib.pending_trim()
+    lib.fields[1].setValue(1.2)
+    try:
+        lib.list.setCurrentRow(0)
+        assert lib.list.currentRow() == 1 and lib.fields[1].value() == 1.2
+        assert not lib.ready_to_render() and not lib.preserve_edit()
+        assert not lib.load(plan)
+        assert "one frame" in desktop.status.text()
+        lib.fields[1].setFocus()
+        QTest.keyClick(lib.fields[1], Qt.Key.Key_Escape)
+        assert not lib.pending_trim() and lib.fields[1].value() == 3
+    finally:
+        lib.reset_trim()
+    lib.undo()
+    assert lib.current()["start"] == 0 and not lib.timeline.past
+
+
+def test_desktop_save_and_export_apply_pending_trim(desktop, sample, tmp_path, monkeypatch):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QFileDialog
+
+    from game_clip_master.editor import load
+
+    video = sample()
+    original = hashlib.sha256(video.read_bytes()).digest()
+    lib = desktop.library
+    desktop.import_video(video)
+    settle(desktop)
+    lib.timeline.plan["encode_on"] = "cpu"
+    lib.side.setCurrentText("720")
+    lib.fields[0].setValue(0.5)
+    desktop.activateWindow()
+    lib.list.setFocus()
+    QTest.qWait(80)
+    dest = tmp_path / "edit copy"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_: (str(dest), ""))
+    QTest.keyClick(lib.list, Qt.Key.Key_S, Qt.KeyboardModifier.ControlModifier)
+    assert load(dest.with_suffix(".json"))["clips"][0]["start"] == 0.5
+    dest = tmp_path / "short clip"
+    lib.fields[1].setValue(1.5)
+    lib.export_button.click()
+    settle(desktop)
+    result = probe(dest.with_suffix(".mp4"))
+    assert result.duration == pytest.approx(1, abs=0.06) and result.audio
+    assert lib.preserve_edit() and load(lib.draft)["clips"][0]["end"] == 1.5
+    assert hashlib.sha256(video.read_bytes()).digest() == original
+
+
+def test_draft_recovery_and_library_switch(desktop, sample, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QFileDialog
+
+    from game_clip_master.editor import load
+
+    lib = desktop.library
+    desktop.resume_button.click()
+    assert "No usable draft" in desktop.status.text()
+    desktop.import_video(sample())
+    settle(desktop)
+    lib.fields[0].setValue(0.5)
+    old = lib.draft
+    folder = tmp_path / "New clips"
+    folder.mkdir()
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *_: str(folder))
+    desktop.change_folder()
+    assert load(old)["clips"][0]["start"] == 0.5
+    assert lib.draft.parent == folder / "drafts"
+    lib.fields[0].setValue(1)
+    assert lib.preserve_edit() and load(lib.draft)["clips"][0]["start"] == 1
+    missing = lib.draft.parent / "gone.edl.json"
+    save(
+        missing,
+        lib.timeline.plan | {"clips": [dict(source=str(tmp_path / "absent.mp4"), start=0, end=1)]},
+    )
+    for i in range(11):
+        (missing.parent / f"corrupt-{i}.edl.json").write_text("{", encoding="utf-8")
+    assert not lib.load(missing) and "Missing recording" in desktop.status.text()
+    assert lib.load(old) and lib.current()["start"] == 0.5
+    desktop.show_page("Capture")
+    desktop.resume_button.click()
+    assert desktop.heading.text() == "Editor" and lib.current()["start"] == 1
+    assert "Resumed draft" in desktop.status.text() and load(old)["clips"][0]["start"] == 0.5

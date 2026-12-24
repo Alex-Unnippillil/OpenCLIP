@@ -14,7 +14,7 @@ Open **System → Diagnostics** or press **Ctrl+Shift+D** during a task. Click *
 
 | Reading | How to use it |
 | --- | --- |
-| encoder | The actual recording encoder. If Auto chose libx264, use **Check hardware** and look at the encoder trials. |
+| encoder | The actual recording encoder. If Auto chose libx264, use **System → Check this PC** and look at the encoder trials. |
 | repeated_frames | Missed recording slots filled with the previous picture. Lower capture resolution or FPS and compare the same scene. |
 | skipped_samples and stale_samples | A detector was busy or delivered a result too late for the buffer. Switch to motion or save manually. |
 | audio_warnings | Check the input device and listen to the recording for interruptions. |

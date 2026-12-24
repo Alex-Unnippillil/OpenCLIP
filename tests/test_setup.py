@@ -1,12 +1,45 @@
 import hashlib
 import io
 import json
+import subprocess
+import tomllib
 import zipfile
 from pathlib import Path
 
 import pytest
 
 from tools import setup_windows as setup
+
+
+def test_setup_reuses_only_working_media_pair(monkeypatch, tmp_path):
+    monkeypatch.setattr(setup.shutil, "which", lambda name: name.removesuffix(".exe"))
+    assert setup.usable_media_tools()
+    setup.install_ffmpeg(tmp_path)
+    assert not list(tmp_path.iterdir())
+    run = subprocess.run
+
+    def broken(args, **kwargs):
+        if args[0] == "ffprobe":
+            raise subprocess.TimeoutExpired(args, 12)
+        return run(args, **kwargs)
+
+    monkeypatch.setattr(setup.subprocess, "run", broken)
+    assert not setup.usable_media_tools()
+    monkeypatch.setattr(
+        setup.subprocess,
+        "run",
+        lambda *a, **kw: subprocess.CompletedProcess(
+            a, 0, stdout=b" V..... libx264rgb libx264 variant\n A..... aac AAC\n"
+        ),
+    )
+    assert not setup.usable_media_tools()
+
+
+def test_release_version_matches_installer_and_desktop():
+    root = Path(__file__).resolve().parents[1]
+    version = tomllib.loads((root / "pyproject.toml").read_text("utf-8"))["project"]["version"]
+    assert f"AppVersion={version} (" in (root / "tools/Windows.iss").read_text("utf-8")
+    assert f'version = "{version}"' in (root / "src/game_clip_master/ui/main.py").read_text("utf-8")
 
 
 def test_wheelset_missing_added_and_corrupt(tmp_path):

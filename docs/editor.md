@@ -1,6 +1,6 @@
 # Editing and AI workflows
 
-For setup and a complete example, follow the [Windows walkthrough](getting-started.md). The shortcuts here describe the review build.
+For setup and a complete example, follow the [Windows walkthrough](getting-started.md). These controls apply to Game Clip Master 0.13.0.
 
 ## Try the editor in one minute
 
@@ -67,7 +67,7 @@ Choose **Customize** beside **Import video**. Pick a theme, accent, text size, s
 | I and O | Copy the playhead time to In or Out. Choose **Apply** to commit both fields. Times are seconds in the source file. |
 | S | Split at the playhead. Leave at least one output frame on either side. |
 | Ctrl+Z and Ctrl+Y | Undo and redo up to 50 sequence changes. |
-| Ctrl+Shift+S | Save the current edit list under a new name. |
+| Ctrl+S or Ctrl+Shift+S | Save the current edit list under a new name. |
 | Mute | Silence playback only. The exported audio stays intact. |
 | Stop during export | Cancel encoding and discard unfinished parts. |
 
@@ -77,7 +77,7 @@ Each drag shifts a boundary by a whole number of output frames by default. Turn 
 
 Normal playback shows the source. Paused previews include framing and the selected grade. Playback seeks depend on the decoder and can briefly pause when changing sources. Check the exported MP4 for final timing, audio and color. Export uses AAC where audio exists, with silent padding for cuts without audio in a mixed sequence.
 
-**Drafts** lists the ten most recent local autosaves and opens the full drafts folder. Applied changes and output settings save after a short delay and when changing projects or closing the app. Each newly opened edit gets a separate draft on modification. Pending In and Out fields require **Apply**. Use **Save a copy** to keep a named edit. Undo history lasts for the open session. Keep all referenced recordings in place.
+**Capture → Resume draft** reopens the newest usable local draft. **Editor → Drafts** lists up to ten and opens the full drafts folder. Restore missing recordings to their original paths if a draft is skipped. Applied changes and output settings save after a short delay and when changing projects or closing the app. Each newly opened edit gets a separate draft on modification. Use **Apply** for immediate feedback. Changing cuts, playback, saving, preview, export and normal close also commit valid pending In and Out values. Invalid points keep the current cut open. Press **Esc** in a time field to reset both points before committing. Use **Save a copy** to keep a named edit. Undo history lasts for the open session. Keep all referenced recordings in place.
 
 If autosave fails, the editor retains your applied changes and retries before switching projects or closing. A failed retry blocks a project change. On close, keep the editor open unless you choose to discard unsaved changes. Free space or restore folder access, then use **Save a copy** to write a new JSON file in a writable location. Confirm the copy before closing.
 
