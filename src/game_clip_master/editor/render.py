@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import time
+from functools import cache
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -18,6 +19,14 @@ from .encoding import PORTRAIT, frame_size, select_encoder
 from .mixer import mix_audio, resolve_mix, source_tracks
 
 ENCODE_TIMEOUT = 3600
+
+
+@cache
+def separate_audio_input():
+    """FFmpeg 8.0 can stall when two trim filters finish on one demuxer."""
+    from ..doctor import version_pair
+
+    return version_pair(run(["ffmpeg", "-version"], 10)) == (8, 0)
 
 
 def seek_cut(clip):
@@ -187,7 +196,12 @@ def render(
     fps = int(edl["output_fps"])
     counts = list(frame_counts(edl["clips"], fps))
     expected = sum(counts) / fps
-    inputs, maps, sub_index = [], ["-map", "0:V:0", "-map", "0:a:0?"], 1
+    direct = len(counts) == 1 and not mix
+    separate = audio and separate_audio_input()
+    # Subtitles follow both source handles on a direct export, but only
+    # the concat input on the final pass of a montage with default audio.
+    sub_index = 2 if direct and separate else 1
+    inputs, maps = [], ["-map", "0:V:0", "-map", "0:a:0?"]
     if mix and audio:
         inputs, maps, sub_index = mix_audio(mix, expected)
     codec = edl.get("video_codec", "h264") if codec is None else codec
@@ -242,7 +256,6 @@ def render(
         # One source cut with the default audio needs no intermediate MKV,
         # PCM pass or second FFmpeg process. Keep the staged montage path for
         # distinct input formats, multiple cuts and custom audio graphs.
-        direct = len(counts) == 1 and not mix
         names = []
         for i, clip in enumerate(edl["clips"]):
             fit = framing(edl["aspect_ratio"], short_side, portrait, clip)
@@ -254,15 +267,27 @@ def render(
             part = folder / f"part-{i}.mkv"
             # When a cut rounds up, hold its last frame and pad audio instead of
             # leaking footage or speech past the user's Out point.
-            args = [
-                *FFMPEG,
-                *LOCAL,
-                *seek_cut(clip),
-                "-i",
-                str(source.path),
-            ]
-            audio_maps = source_tracks(mix, source) if audio else []
-            if "1:a:0" in audio_maps:
+            split_input = separate and source.audio
+            args = [*FFMPEG, *LOCAL, *seek_cut(clip)]
+            if split_input:
+                # Keep video pre-roll for exact first-frame selection. Give
+                # audio a separate, duration-limited reader in the same process.
+                args += ["-an", "-threads:v", "1"]
+            args += ["-i", str(source.path)]
+            if split_input:
+                args += [
+                    *LOCAL,
+                    "-vn",
+                    "-ss",
+                    start,
+                    "-t",
+                    f"{clip['end'] - clip['start']:.9f}",
+                    "-i",
+                    str(source.path),
+                ]
+            audio_index = 1 if split_input else 0
+            audio_maps = source_tracks(mix, source, audio_index) if audio else []
+            if f"{audio_index + 1}:a:0" in audio_maps:
                 # Keep synthetic tracks finite even when the muxer waits on a
                 # different stream before it can apply the output time limit.
                 args += [

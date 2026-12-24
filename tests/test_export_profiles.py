@@ -224,6 +224,35 @@ def test_inside_a_frame_does_not_use_the_next_picture_or_lose_the_last(tmp_path)
     assert source.read_bytes() == original
 
 
+def test_separate_readers_keep_audio_and_direct_subtitles(sample, tmp_path, monkeypatch):
+    import numpy as np
+
+    from game_clip_master.processes import run_tool
+
+    monkeypatch.setattr("game_clip_master.editor.render.separate_audio_input", lambda: True)
+    source = sample()
+    clip = dict(
+        source=str(source),
+        start=1.4,
+        end=2.4,
+        captions=[dict(start=1.6, end=2.2, text="Final round")],
+    )
+    path, output = tmp_path / "direct.json", tmp_path / "direct.mp4"
+    save(path, dict(project="direct", clips=[clip], output_fps=30, aspect_ratio="16:9"))
+    render(path, output, 72, device="cpu")
+    assert probe(output).frames == 30
+    subs = run(["ffmpeg", "-v", "error", "-i", str(output), "-map", "0:s", "-f", "srt", "-"])
+    assert "00:00:00,200 --> 00:00:00,800" in subs and "Final round" in subs
+    pcm = run_tool(
+        ["ffmpeg", "-v", "error", "-i", str(output), "-map", "0:a", "-ac", "1", "-f", "f32le", "-"],
+        check=True,
+        capture_output=True,
+        timeout=15,
+    )
+    samples = np.frombuffer(pcm.stdout, dtype="<f4")
+    assert len(samples) >= 47000 and np.std(samples[6000:42000]) > 0.01
+
+
 @pytest.mark.parametrize("suffix", [".ts", ".mkv"])
 def test_nonzero_timestamps_and_long_gop(sample, tmp_path, suffix):
     video = tmp_path / ("recording" + suffix)

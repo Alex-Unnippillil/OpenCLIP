@@ -62,7 +62,7 @@ def check_audio(path):
         raise ValueError(f"No audio stream in {path.name}.")
 
 
-def source_tracks(mix, source):
+def source_tracks(mix, source, audio_index=0):
     """Produce one continuous PCM stream per recorded lane in the intermediate files."""
     result = []
     for name in ("game", "mic"):
@@ -75,9 +75,9 @@ def source_tracks(mix, source):
                 raise ValueError(
                     f"{source.path.name} has no {name} audio track {index + 1}. Check Audio."
                 )
-            result.extend(["-map", f"0:a:{index}"])
+            result.extend(["-map", f"{audio_index}:a:{index}"])
         else:
-            result.extend(["-map", "1:a:0"])
+            result.extend(["-map", f"{audio_index + 1}:a:0"])
     return result
 
 
