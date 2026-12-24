@@ -541,3 +541,30 @@ def test_draft_recovery_and_library_switch(desktop, sample, tmp_path, monkeypatc
     desktop.resume_button.click()
     assert desktop.heading.text() == "Editor" and lib.current()["start"] == 1
     assert "Resumed draft" in desktop.status.text() and load(old)["clips"][0]["start"] == 0.5
+
+
+def test_invalid_trim_returns_to_edit_before_demo_or_import(desktop, sample, monkeypatch):
+    from game_clip_master.ui import sample as demo
+
+    w, lib = desktop, desktop.library
+    video = sample()
+    w.import_video(video)
+    settle(w)
+    initial = lib.timeline
+    lib.fields[1].setValue(0)
+    try:
+        for action in (w.demo_button.click, lambda: w.import_video(video)):
+            w.show_page("Capture")
+            action()
+            assert not w.task and w.heading.text() == "Editor"
+            assert "one frame" in w.status.text()
+            assert lib.pending_trim() and lib.timeline is initial
+    finally:
+        lib.reset_trim()
+    monkeypatch.setattr(
+        demo, "create_sample", lambda *_: {"edl": str(video.with_suffix(".json")), "events": 1}
+    )
+    w.show_page("Capture")
+    w.demo_button.click()
+    settle(w)
+    assert lib.timeline is initial and "Demo ready" not in w.status.text()

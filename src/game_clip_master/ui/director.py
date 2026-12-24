@@ -400,7 +400,7 @@ class Director(QDialog):
             app.messages.put(("cinema", msg))
 
         def done(result):
-            app.ready(result)
-            app.status.setText("AI film saved in Clip library. Play it here or export a copy.")
+            if app.ready(result):
+                app.status.setText("AI film saved in Clip library. Play it here or export a copy.")
 
         app.run("Film", lambda: cinema.film(home, app.controls, report, **data), done)

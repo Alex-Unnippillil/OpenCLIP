@@ -1148,12 +1148,10 @@ class Window(QMainWindow):
         folder = self.values["folder"]
 
         def loaded(result):
-            self.ready(result)
-            if self.library.draft_failed:
-                return
-            self.status.setText(
-                "Demo ready. Play the sequence, try AI director or export your own cut."
-            )
+            if self.ready(result):
+                self.status.setText(
+                    "Demo ready. Play the sequence, try AI director or export your own cut."
+                )
 
         self.run("Demo", lambda: create_sample(folder, self.controls), loaded)
 
@@ -1262,7 +1260,7 @@ class Window(QMainWindow):
                 # Never decode thumbnails or foreground the editor during a game.
                 self.pending_review = result
                 self.status.setText("Saved locally. Restore the window to review.")
-                return
+                return False
             count = result["events"]
             prefix = f"{count} clip{'s' if count != 1 else ''} ready for review"
             if "index_hits" in result:
@@ -1271,13 +1269,16 @@ class Window(QMainWindow):
                 )
                 if result.get("index_bypassed"):
                     prefix += " · cache skipped"
+            if not self.library.load(result["edl"]):
+                return False
             self.status.setText(prefix)
-            if self.library.load(result["edl"]) and "suggestions" in result:
+            if "suggestions" in result:
                 self.apply_moments(result)
-        else:
-            self.status.setText(
-                "No matching event. Try a manual mark, different text cues or the full recording."
-            )
+            return True
+        self.status.setText(
+            "No matching event. Try a manual mark, different text cues or the full recording."
+        )
+        return False
 
     def confirm(self, message):
         if self.values["minimize_capture"]:
@@ -1344,8 +1345,7 @@ class Window(QMainWindow):
 
             def review(result):
                 if result:
-                    self.ready(result)
-                    if result.get("review_error"):
+                    if self.ready(result) and result.get("review_error"):
                         self.status.setText(
                             "Opened latest session. Earlier plays are in Clip library."
                         )
@@ -1483,6 +1483,8 @@ class Window(QMainWindow):
     def run(self, name, work, done):
         if self.task is not None:
             self.status.setText("Finish the current task first.")
+            return
+        if name in {"Demo", "Import", "Search", "Film"} and not self.library.preserve_edit():
             return
         self.library.transport.pause()
         self.play_export.hide()

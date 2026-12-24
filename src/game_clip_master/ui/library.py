@@ -780,9 +780,14 @@ class Library:
     def preserve_edit(self):
         """Retry a failed timed save before switching projects or closing."""
         if not self.trim():
+            self.app.show_page("Editor")
+            self.fields[1].setFocus()
             return False
         if self.autosave.isActive() or self.draft_failed:
-            return self.flush_draft()
+            if not self.flush_draft():
+                self.app.show_page("Editor")
+                self.save_button.setFocus()
+                return False
         return True
 
     def flush_draft(self):
