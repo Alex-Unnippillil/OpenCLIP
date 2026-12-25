@@ -3,8 +3,10 @@
 import subprocess
 from dataclasses import dataclass
 from functools import lru_cache
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
-from ..media import FFMPEG, run
+from ..media import FFMPEG, LOCAL, probe, run
 
 CODECS = {"h264": "H.264", "hevc": "H.265", "av1": "AV1"}
 DEVICES = {"auto": "Auto", "nvenc": "NVENC", "qsv": "Intel QSV", "amf": "AMD AMF", "cpu": "CPU"}
@@ -24,6 +26,10 @@ def frame_size(ratio, short):
 class Encoder:
     name: str
     flags: tuple[str, ...]
+
+    @property
+    def hardware(self):
+        return self.name.endswith(("_nvenc", "_qsv", "_amf"))
 
     def args(self):
         pixels = "nv12" if self.name.endswith(("_qsv", "_amf")) else "yuv420p"
@@ -47,8 +53,7 @@ SOFTWARE = {
 }
 
 
-@lru_cache(maxsize=24)
-def select_encoder(codec, device, size, fps):
+def candidates_for(codec, device):
     if codec not in CODECS or device not in DEVICES:
         raise ValueError("Choose a supported MP4 codec and encoder.")
     candidates = []
@@ -66,9 +71,32 @@ def select_encoder(codec, device, size, fps):
         )
     if device in ("auto", "cpu"):
         candidates.extend(SOFTWARE[codec])
+    return candidates
+
+
+def reset_encoder_cache():
+    select_encoder.cache_clear()
+
+
+def check_profile(codec, device, size, fps, stop):
+    """Write, inspect and decode real MP4 video at the requested output settings."""
+    reset_encoder_cache()
+    with TemporaryDirectory(prefix="gcm-profile-") as tmp:
+        return _select(codec, device, size, fps, Path(tmp), stop)
+
+
+@lru_cache(maxsize=24)
+def select_encoder(codec, device, size, fps):
+    return _select(codec, device, size, fps)
+
+
+def _select(codec, device, size, fps, folder=None, stop=None):
     failures = []
     width, height = size
-    for candidate in candidates:
+    for candidate in candidates_for(codec, device):
+        if stop is not None and stop.is_set():
+            raise InterruptedError("Encoder check cancelled")
+        target = folder / f"{candidate.name}.mp4" if folder else None
         try:
             # A compiled-in encoder can still fail with the installed driver or frame size.
             run(
@@ -81,14 +109,19 @@ def select_encoder(codec, device, size, fps):
                     "-frames:v",
                     "2",
                     *candidate.args(),
-                    "-f",
-                    "null",
-                    "-",
+                    *([str(target)] if target else ["-f", "null", "-"]),
                 ],
                 20,
             )
+            if target:
+                if stop.is_set():
+                    raise InterruptedError("Encoder check cancelled")
+                info = probe(target)
+                if (info.width, info.height, info.codec, info.frames) != (width, height, codec, 2):
+                    raise RuntimeError("Unexpected video format or frame count.")
+                run([*FFMPEG, "-xerror", *LOCAL, "-i", str(target), "-f", "null", "-"], 20)
             return candidate
-        except (RuntimeError, subprocess.TimeoutExpired) as exc:
+        except (RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
             failures.append(f"{candidate.name}: {str(exc)[:240]}")
     hint = (
         "Choose Auto to allow CPU encoding."

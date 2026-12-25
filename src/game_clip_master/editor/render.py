@@ -15,7 +15,7 @@ from ..styles import grade
 from . import load
 from .camera import pan
 from .captions import sequence, write_subtitles
-from .encoding import PORTRAIT, frame_size, select_encoder
+from .encoding import PORTRAIT, frame_size, reset_encoder_cache, select_encoder
 from .mixer import mix_audio, resolve_mix, source_tracks
 
 ENCODE_TIMEOUT = 3600
@@ -155,6 +155,41 @@ def encode(args, controls, elapsed, total, log):
                 process.communicate()
 
 
+class HardwareEncodeError(RuntimeError):
+    """An encoder failed on real frames after its synthetic probe succeeded."""
+
+
+def encode_part(encoder, args, controls, elapsed, total, log):
+    try:
+        encode(args, controls, elapsed, total, log)
+    except RuntimeError as exc:
+        details = str(exc).lower()
+        if controls and controls.stop.is_set():
+            raise InterruptedError("Export cancelled") from exc
+        if not encoder.hardware or any(
+            issue in details for issue in ("no space left", "permission denied", "disk full")
+        ):
+            raise
+        # Only retry errors attributed to video encoding. A failed input, audio
+        # track or full disk should not trigger a second complete render.
+        if not any(
+            marker in details
+            for marker in (
+                encoder.name,
+                "nvenc",
+                "mfxvideo",
+                "amf failed",
+                "error opening encoder for output stream #0:0",
+                "error while opening encoder",
+                "device lost",
+                "device removed",
+            )
+        ):
+            raise
+        reset_encoder_cache()
+        raise HardwareEncodeError(encoder.name) from exc
+
+
 def render(
     edl_path,
     output,
@@ -170,6 +205,32 @@ def render(
     edl_path = local_path(local_path(edl_path).resolve())
     output = local_path(local_path(output).resolve())
     edl = load(edl_path)
+    device = edl.get("encode_on", "auto") if device is None else device
+    codec = edl.get("video_codec", "h264") if codec is None else codec
+    options = (edl, edl_path, output, short_side, style, controls, codec, portrait)
+    if controls:
+        controls.metrics.pop("fallback_from", None)
+    try:
+        name = _render_once(*options, device)
+    except HardwareEncodeError as exc:
+        if device != "auto":
+            raise RuntimeError(
+                f"{exc} failed during export. Try Auto or CPU in MP4 settings. {exc.__cause__}"
+            ) from exc
+        if controls:
+            if controls.stop.is_set():
+                raise InterruptedError("Export cancelled") from exc
+            controls.metrics["fallback_from"] = str(exc)
+            controls.report(0, 1, 0)
+        # All parts from the failed attempt are gone. Never splice segments
+        # made by two encoders or substitute a different codec.
+        name = _render_once(*options, "cpu")
+    if on_encoder:
+        on_encoder(name)
+    return edl["project"]
+
+
+def _render_once(edl, edl_path, output, short_side, style, controls, codec, portrait, device):
     filters = grade(style if style is not None else edl.get("style", "Auto"))
     if short_side is None:
         short_side = edl.get("short_side", 1080)
@@ -204,13 +265,11 @@ def render(
     inputs, maps = [], ["-map", "0:V:0", "-map", "0:a:0?"]
     if mix and audio:
         inputs, maps, sub_index = mix_audio(mix, expected)
-    codec = edl.get("video_codec", "h264") if codec is None else codec
-    device = edl.get("encode_on", "auto") if device is None else device
     portrait = edl.get("portrait_fit", "crop") if portrait is None else portrait
     size = frame_size(edl["aspect_ratio"], short_side)
     encoder = select_encoder(codec, device, size, fps)
-    if on_encoder:
-        on_encoder(encoder.name)
+    if controls:
+        controls.metrics["encoder"] = encoder.name
     output.parent.mkdir(exist_ok=True, parents=True)
     with TemporaryDirectory(dir=output.parent) as work:
         folder = Path(work)
@@ -361,9 +420,9 @@ def render(
                     if controls and controls.stop.is_set():
                         raise InterruptedError("Export cancelled") from None
                     completed.unlink(missing_ok=True)
-                    encode(args, controls, elapsed, expected, folder / "retry.log")
+                    encode_part(encoder, args, controls, elapsed, expected, folder / "retry.log")
             else:
-                encode(args, controls, elapsed, expected, log)
+                encode_part(encoder, args, controls, elapsed, expected, log)
             elapsed += length
             if controls:
                 controls.report(elapsed, expected, i + 1)
@@ -404,7 +463,7 @@ def render(
         if result.frames != sum(counts) or abs(result.duration - expected) > 0.5 / fps + 0.001:
             raise RuntimeError("Rendered frame count or duration differs from the edit list")
         publish(completed, output)
-    return edl["project"]
+    return encoder.name
 
 
 def publish(completed, output):

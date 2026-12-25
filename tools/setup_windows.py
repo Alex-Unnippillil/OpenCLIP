@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -15,6 +16,13 @@ from pathlib import Path
 FFMPEG_URL = "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-full_build.zip"
 FFMPEG_HASH = "f9a83be8f97b8989a223a15e4af234accd0842bacf7c126af5a3aae759785e48"
 KIT = Path(__file__).resolve().parent.parent
+
+
+def application_requirement(kit):
+    """Resolve the exact bundled version, including review builds on older pip."""
+    with (kit / "pyproject.toml").open("rb") as stream:
+        version = tomllib.load(stream)["project"]["version"]
+    return f"game-clip-master[capture-win,inspect,openvino,desktop]=={version}"
 
 
 def sha256(path):
@@ -134,7 +142,7 @@ def install(root):
                 "--no-index",
                 "--find-links",
                 KIT / "wheels",
-                "game-clip-master[capture-win,inspect,openvino,desktop]",
+                application_requirement(KIT),
             ],
             check=True,
         )

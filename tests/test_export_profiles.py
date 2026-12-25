@@ -398,3 +398,101 @@ def test_one_pass_export_and_gpu_decode_retry(tmp_path, monkeypatch):
     calls.clear()
     render(path, tmp_path / "effect.mp4", 90, "Funny")
     assert len(calls) == 1
+
+
+def test_profile_probe_uses_requested_size_and_expires(monkeypatch, tmp_path):
+    import tempfile
+    from threading import Event
+
+    from game_clip_master.editor.encoding import check_profile
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    stop = Event()
+    result = check_profile("h264", "cpu", (90, 160), 60, stop)
+    assert not result.hardware and result.name == "libx264" and not list(tmp_path.iterdir())
+    stop.set()
+    with pytest.raises(InterruptedError):
+        check_profile("h264", "auto", (160, 90), 30, stop)
+    assert not list(tmp_path.iterdir())
+
+
+def test_auto_restarts_whole_montage_and_reports_final_encoder(tmp_path, sample, monkeypatch):
+    import importlib
+
+    from game_clip_master.controls import Controls
+    from game_clip_master.editor.encoding import Encoder
+
+    module = importlib.import_module("game_clip_master.editor.render")
+    source = sample()
+    before = sha256(source.read_bytes()).digest()
+    plan = tmp_path / "timeline.json"
+    save(plan, project(source))
+    out = tmp_path / "retried.mp4"
+    calls, selected = [], []
+    real = module.encode
+
+    def select(codec, device, size, fps):
+        assert codec == "h264" and size == (90, 160) and fps == 24
+        return Encoder("libx264" if device == "cpu" else "h264_nvenc", ())
+
+    def interrupted_gpu(args, *rest):
+        codec = args[args.index("-c:v") + 1]
+        calls.append(codec)
+        if calls == ["h264_nvenc", "h264_nvenc"]:
+            raise RuntimeError("[h264_nvenc] device lost")
+        real(["libx264" if x == "h264_nvenc" else x for x in args], *rest)
+
+    monkeypatch.setattr(module, "select_encoder", select)
+    monkeypatch.setattr(module, "encode", interrupted_gpu)
+    controls = Controls()
+    assert render(plan, out, 90, controls=controls, on_encoder=selected.append) == "profiles"
+    assert calls == ["h264_nvenc", "h264_nvenc", "libx264", "libx264", "copy"]
+    assert selected == ["libx264"]
+    assert controls.metrics["fallback_from"] == "h264_nvenc"
+    media = probe(out)
+    assert media.frames == 24 and media.audio and media.codec == "h264"
+    assert sha256(source.read_bytes()).digest() == before and not any(
+        p.is_dir() for p in tmp_path.iterdir()
+    )
+
+
+@pytest.mark.parametrize(
+    ("device", "error", "cancel"),
+    [
+        ("nvenc", "[h264_nvenc] device lost", False),
+        ("auto", "[h264_nvenc] No space left on device", False),
+        ("auto", "Bad input data", False),
+        ("auto", "[h264_nvenc] device lost", True),
+    ],
+)
+def test_no_cpu_retry_for_explicit_choice_storage_input_or_cancel(
+    tmp_path, sample, monkeypatch, device, error, cancel
+):
+    import importlib
+
+    from game_clip_master.controls import Controls
+    from game_clip_master.editor.encoding import Encoder
+
+    module = importlib.import_module("game_clip_master.editor.render")
+    controls = Controls()
+    plan = tmp_path / "timeline.json"
+    save(plan, project(sample()))
+    out = tmp_path / "failed.mp4"
+    attempts = []
+
+    def select(codec, mode, size, fps):
+        attempts.append(mode)
+        return Encoder("h264_nvenc", ())
+
+    def fail(*args):
+        if cancel:
+            controls.stop.set()
+        raise RuntimeError(error)
+
+    monkeypatch.setattr(module, "select_encoder", select)
+    monkeypatch.setattr(module, "encode", fail)
+    with pytest.raises(InterruptedError if cancel else RuntimeError) as exc:
+        render(plan, out, 90, controls=controls, device=device)
+    if device == "nvenc":
+        assert "Auto or CPU" in str(exc.value)
+    assert attempts == [device] and not out.exists() and not controls.metrics.get("fallback_from")

@@ -568,3 +568,243 @@ def test_invalid_trim_returns_to_edit_before_demo_or_import(desktop, sample, mon
     w.demo_button.click()
     settle(w)
     assert lib.timeline is initial and "Demo ready" not in w.status.text()
+
+
+def test_editor_batch_order_append_undo_and_resume(desktop, sample, monkeypatch):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QDialog, QFileDialog
+
+    from game_clip_master.storage import Store
+    from game_clip_master.ui.imports import RecordingOrder
+
+    w, lib = desktop, desktop.library
+    w.show_page("Editor")
+    assert lib.start_panel.isVisible() and not lib.workspace.isVisible()
+    first, second = sample("Málaga one.mp4"), sample("Second.mp4", audio=False)
+    paths = [str(first), str(second)]
+    monkeypatch.setattr(QFileDialog, "getOpenFileNames", lambda *_: (paths, ""))
+
+    def arrange(dialog):
+        dialog.show()
+        dialog.activateWindow()
+        dialog.items.setFocus()
+        QTest.qWait(80)
+        assert dialog.items.accessibleName() and dialog.paths() == tuple(paths)
+        assert not dialog.destination.isVisible()
+        QTest.keyClick(dialog.items, Qt.Key.Key_Down, Qt.KeyboardModifier.ControlModifier)
+        assert dialog.paths() == tuple(reversed(paths)) and dialog.position.text() == "2 of 2"
+        dialog.accept()
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(RecordingOrder, "exec", arrange)
+    lib.pick_videos.click()
+    assert w.task_progress.isVisible() and w.task_progress.accessibleName()
+    settle(w)
+    assert lib.workspace.isVisible() and not w.task_progress.isVisible()
+    assert [c["source"] for c in lib.timeline.clips] == paths[::-1]
+    assert all("moment" not in c for c in lib.timeline.clips)
+    lib.fields[0].setValue(0.5)
+    lib.import_recordings(paths, append=True)
+    settle(w)
+    assert lib.timeline.clips[0]["start"] == 0.5
+    assert [c["source"] for c in lib.timeline.clips] == paths[::-1] + paths
+    assert lib.list.currentRow() == 2
+    lib.undo()
+    assert len(lib.timeline.clips) == 2 and lib.timeline.clips[0]["start"] == 0.5
+    lib.undo(True)
+    assert lib.flush_draft()
+    assert lib.load(lib.draft)
+    settle(w)
+    assert [c["source"] for c in lib.timeline.clips] == paths[::-1] + paths
+    with Store(lib.folder) as store:
+        assert len(store.history()) == 1 and len(store.library(False)) == 2
+
+
+def test_import_rejects_damaged_selection_before_replacing_edit(desktop, sample, tmp_path):
+    from game_clip_master.storage import Store
+
+    w, lib = desktop, desktop.library
+    original = sample()
+    w.import_video(original)
+    settle(w)
+    before = lib.timeline
+    bad = tmp_path / "unfinished.mp4"
+    bad.write_bytes(b"invalid")
+    for append in (True, False):
+        lib.import_recordings([original, bad], append)
+        settle(w)
+        assert "unfinished.mp4" in w.status.text()
+        assert lib.timeline is before and len(lib.timeline.clips) == 1
+        assert not w.busy and not w.task_progress.isVisible()
+    with Store(lib.folder) as store:
+        assert len(store.history()) == 1 and len(store.library(False)) == 1
+
+
+def test_import_checks_distinct_files_and_observes_last_cancel(sample, monkeypatch):
+    from game_clip_master import recording
+    from game_clip_master.controls import Controls
+
+    path = sample()
+    probes = []
+    monkeypatch.setattr(recording, "probe", lambda src: probes.append(src) or probe(src))
+    controls = Controls(lambda done, total, n: controls.stop.set() if done == total else None)
+    with pytest.raises(InterruptedError, match="cancelled"):
+        recording.inspect_recordings((path, path), controls)
+    assert probes == [path]
+    with pytest.raises(ValueError, match="gone.mp4"):
+        recording.inspect_recordings((path.with_name("gone.mp4"),), Controls())
+
+
+def test_video_drop_is_local_copy_only_and_all_or_nothing(desktop, tmp_path, monkeypatch):
+    from PySide6.QtCore import QMimeData, QPoint, Qt, QUrl
+    from PySide6.QtGui import QDropEvent
+    from PySide6.QtWidgets import QApplication
+
+    from game_clip_master.ui import main
+    from game_clip_master.ui.imports import dropped_videos, parse_marks
+
+    w, mime = desktop, QMimeData()
+    paths = [str(tmp_path / name) for name in ("a.MP4", "two words.mkv")]
+    urls = [QUrl.fromLocalFile(path) for path in paths]
+    for bad in ("https://example.org/x.mp4", "file://server/file.mp4", "file:///C:/file.json"):
+        mime.setUrls([*urls, QUrl(bad)])
+        assert not dropped_videos(mime)
+    mime.setUrls(urls)
+    chosen = []
+    monkeypatch.setattr(main, "choose_recordings", lambda app, files: chosen.append(files))
+    args = (mime, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+    only_move = QDropEvent(QPoint(3, 3), Qt.DropAction.MoveAction, *args)
+    w.dropEvent(only_move)
+    assert not only_move.isAccepted()
+    actions = Qt.DropAction.CopyAction | Qt.DropAction.MoveAction
+    event = QDropEvent(QPoint(3, 3), actions, *args)
+    w.busy = "Export"
+    w.dropEvent(event)
+    assert not event.isAccepted()
+    w.busy = ""
+    w.dropEvent(event)
+    QApplication.processEvents()
+    assert event.isAccepted() and event.dropAction() == Qt.DropAction.CopyAction
+    assert chosen == [tuple(paths)]
+    assert parse_marks(" 0, 12.5 ") == (0, 12.5)
+    for bad in ("-1", "nan", "inf", "1,,2"):
+        with pytest.raises(ValueError):
+            parse_marks(bad)
+
+
+def test_settings_probe_reset_and_history_failure_keeps_export(desktop, sample, monkeypatch):
+    import sqlite3
+    from pathlib import Path
+
+    from PySide6.QtWidgets import QApplication, QFileDialog
+
+    from game_clip_master.storage import Store
+    from game_clip_master.ui.output import OutputSettings
+
+    w, lib = desktop, desktop.library
+    w.import_video(sample())
+    settle(w)
+    lib.side.addItem("90", 90)
+    lib.side.setCurrentIndex(lib.side.findData(90))
+    box = OutputSettings(lib)
+    box.show()
+    box.device.setCurrentIndex(box.device.findData("cpu"))
+    box.try_profile.click()
+    assert not box.try_profile.isEnabled()
+    deadline = time.monotonic() + 30
+    while box.pending is not None:
+        QApplication.processEvents()
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+    assert box.result.text() == "CPU passed · libx264" and box.try_profile.isEnabled()
+    box.device.setCurrentIndex(box.device.findData("auto"))
+    assert "passed" not in box.result.text()
+    box.try_profile.click()
+    box.reject()
+    assert box.pending is None and box.stop.is_set()
+    lib.timeline.plan["encode_on"] = "cpu"
+    home = Path(lib.folder)
+    existing = home / "Highlights.mp4"
+    existing.write_bytes(b"keep me")
+    lib.export(str(existing))
+    assert "already in use" in w.status.text() and not w.task
+
+    def offline(*args):
+        raise sqlite3.OperationalError("unavailable")
+
+    monkeypatch.setattr(Store, "exported", offline)
+    monkeypatch.setattr(
+        QFileDialog, "getSaveFileName", lambda app, title, proposal, fmt: (proposal, fmt)
+    )
+    lib.export()
+    settle(w)
+    assert "History unavailable" in w.status.text() and w.play_export.isVisible()
+    output = home / "Highlights (2).mp4"
+    assert Path(lib.last_export) == output and existing.read_bytes() == b"keep me"
+    media = probe(output)
+    assert media.audio and (media.width, media.height, media.frames) == (160, 90, 90)
+    snapshots = list((home / "edits").glob("*.json"))
+    assert len(snapshots) == 1
+
+    def cancel(*args, **kwargs):
+        raise InterruptedError("Export cancelled")
+
+    monkeypatch.setattr("game_clip_master.ui.library.render", cancel)
+    lib.export()
+    settle(w)
+    assert "cancelled" in w.status.text()
+    assert list((home / "edits").glob("*.json")) == snapshots
+    assert not (home / "Highlights (3).mp4").exists()
+
+
+def test_audio_input_revalidation_never_opens_stream(desktop, monkeypatch):
+    import sys
+
+    from game_clip_master.capture.audio import check_input
+
+    w = desktop
+    seen = []
+    devices = [
+        dict(name="Speakers", hostapi=0, max_input_channels=0),
+        dict(name="USB mic", hostapi=0, max_input_channels=2),
+        dict(name="USB mic", hostapi=1, max_input_channels=2),
+    ]
+    api = SimpleNamespace(
+        query_hostapis=lambda: [{"name": "MME"}, {"name": "WASAPI"}],
+        query_devices=lambda: devices,
+        check_input_settings=lambda **kwargs: seen.append(kwargs),
+        PortAudioError=RuntimeError,
+        InputStream=lambda *a, **kw: pytest.fail("The format check must not start recording"),
+    )
+    monkeypatch.setitem(sys.modules, "sounddevice", api)
+    assert w.values["input_id"] is None and not w.input_check.isEnabled()
+    w.list_devices()
+    settle(w)
+    choices = w.devices
+    assert choices.count() == 3 and choices.currentData() is None
+    choices.setCurrentIndex(choices.findData(2))
+    saved = Preferences(w.pref.home).data
+    assert saved["input_label"] == "USB mic (WASAPI)" and saved["input_id"] == 2
+    assert w.input_check.isEnabled()
+    w.input_check.click()
+    settle(w)
+    assert "No sound recorded" in w.status.text()
+    assert seen == [dict(device=2, channels=1, samplerate=48000, dtype="int16")]
+    devices[2]["name"] = "Built-in mic"
+    with pytest.raises(ValueError, match="input changed"):
+        check_input(2, saved["input_label"])
+    assert len(seen) == 1
+    w.list_devices()
+    settle(w)
+    assert not w.input_check.isEnabled() and choices.currentData() is None
+    assert Preferences(w.pref.home).data["input_id"] is None and not w.values["input_label"]
+    assert "Audio is off" in w.status.text()
+
+
+def test_legacy_number_alone_does_not_arm_mic(tmp_path):
+    pref = Preferences(tmp_path)
+    pref.path.write_text(json.dumps({"input_id": 0, "monitor": 2}), encoding="utf-8")
+    updated = Preferences(tmp_path)
+    assert updated.data["input_id"] is None and updated.data["monitor"] == 2
+    assert "Find inputs" in updated.warning

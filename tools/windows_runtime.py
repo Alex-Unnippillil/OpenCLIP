@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def stage(kit, target):
     """Copy the CPython redistributable files, never the runner's environment."""
-    from setup_windows import verify
+    from setup_windows import application_requirement, verify
 
     verify(kit)
     if sys.platform != "win32" or sys.version_info[:2] != (3, 12) or sys.maxsize < 2**32:
@@ -70,7 +70,7 @@ def stage(kit, target):
             site,
             "--find-links",
             kit / "wheels",
-            "game-clip-master[capture-win,inspect,openvino,desktop]",
+            application_requirement(kit),
         ],
         check=True,
     )

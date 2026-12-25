@@ -8,11 +8,22 @@
 
 ## Decision
 
-Start validation with the model-free desktop and a short recording you can safely discard. The priority fixes protect edits, prevent misleading setup success and correct video selection at trim boundaries. For a public release, require a green run on the exact candidate and the physical-device checks below. A hosted Windows job cannot establish the quality of game detection, audio routing or accelerated capture on a particular PC.
+Start validation with the model-free desktop and a short recording you can safely discard. The priority fixes protect edits, prevent misleading setup success and correct video selection at trim boundaries. [Windows 0.13.0](https://github.com/Alex-Unnippillil/OpenCLIP/releases/tag/windows-1312ca6f0bab) shipped from [1312ca6](https://github.com/Alex-Unnippillil/OpenCLIP/commit/1312ca6f0babe2f76fa7eb0dfc11e6648d987566) after the [desktop and installer checks](https://github.com/Alex-Unnippillil/OpenCLIP/actions/runs/51696283074) and [Studio checks](https://github.com/Alex-Unnippillil/OpenCLIP/actions/runs/51696282866) passed. The physical checks listed below remain outstanding. A hosted Windows job cannot establish the quality of game detection, audio routing or accelerated capture on a particular PC.
 
 The review covered the repository layout, entry points, dependency declarations, install scripts and CI, CLI, media handling, project and history storage, Qt and Tk workflows, capture and replay interfaces, optional model boundaries, tests and user documentation. It concentrated on paths that could lose work, produce misleading output or block a first-time user. The changes preserve the local application model, explicit capture choice, existing edit format and separate Studio environment. See [NOTICE](../NOTICE) for scope. This is a functional review with targeted regression testing. It cannot establish the absence of all defects or certify accessibility.
 
-## Findings addressed in this branch
+## Follow-up review for 0.13.1a1
+
+These changes follow the 0.13.0 release. Follow the [preview walkthrough](editor.md#combine-recordings-in-the-preview-build) to exercise them.
+
+| Impact | Reproduction | Correction and evidence |
+| --- | --- | --- |
+| High | A saved microphone number can identify a different input after a device change. | The Qt desktop saves the device name and host interface with the index and rechecks them and the requested format before opening a stream. Old number-only selections start off. [Pipeline tests](../tests/test_pipeline.py) simulate a replacement before manual and replay capture. Identically named endpoints still require a listening check. |
+| High | A hardware encoder passes a short trial but fails on a later cut. | [Rendering](../src/game_clip_master/editor/render.py) discards the failed attempt and can rebuild the entire edit in software on Auto. [Regression tests](../tests/test_export_profiles.py) simulate the second-cut failure, validate a real CPU export and cover cancellation, disk errors and explicit device selection. |
+| Medium | A library history error can make a completed MP4 appear lost. Failed renders leave internal edit snapshots. | The UI and CLI report a separate history warning. The editor keeps the open and reveal actions for a finished file, proposes unused names and removes the failed attempt's snapshot. [Desktop tests](../tests/test_workspace.py) preserve an existing file and inject database and cancellation failures. |
+| Medium | Combining files required repeatedly opening the picker and checking each file separately. | The [import dialog](../src/game_clip_master/ui/imports.py) accepts local video selections, supports keyboard ordering and checks each distinct file before publishing the group. Tests cover damaged input, a final cancellation, mixed URL drops, undo and draft recovery. |
+
+## Findings addressed in 0.13.0
 
 High means a credible risk of losing work, an unusable installation or incorrect media. Medium means a recoverable error, access barrier, unexpected disclosure or repeated cost in a common workflow. Each row links to the implementation or regression evidence.
 

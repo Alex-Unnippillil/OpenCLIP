@@ -9,7 +9,7 @@ from itertools import chain
 
 from .buffer import SegmentRing
 from .capture import Frame, FrameCapturer, resize
-from .capture.audio import AudioTrack
+from .capture.audio import AudioTrack, check_input
 from .capture.windows import Live
 from .controls import Controls, shortcut
 from .editor import save
@@ -136,6 +136,7 @@ class Session:
         suggestions=None,
         low_impact=False,
         visual_delay=None,
+        audio_label=None,
     ):
         if duration is not None and (not math.isfinite(duration) or duration <= 0):
             raise ValueError("Duration must be positive")
@@ -180,6 +181,8 @@ class Session:
             if audio_device is not None:
                 if audio_device < 0:
                     raise ValueError("Select an explicit non-negative input device")
+                if audio_label is not None:
+                    check_input(audio_device, audio_label)
                 track = capture.enter_context(AudioTrack(audio_device, ring.limit + ring.lag + 5))
                 ring.audio = track
 

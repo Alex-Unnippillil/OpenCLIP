@@ -11,12 +11,44 @@ import numpy as np
 
 from .buffer.encoder import negotiate
 from .capture import resize
-from .capture.audio import AudioTrack
+from .capture.audio import AudioTrack, check_input
 from .capture.windows import Live
 from .editor import save
 from .highlights import Detector, select
-from .media import FFMPEG, probe, run
+from .media import FFMPEG, local_path, probe, run
 from .processes import start_tool
+
+
+def inspect_recordings(paths, controls):
+    """Probe each distinct local file once before publishing any of the selection."""
+    if not paths:
+        raise ValueError("Choose at least one recording.")
+    clips = []
+    durations = {}
+    for index, path in enumerate(paths, 1):
+        if controls.stop.is_set():
+            raise InterruptedError("Import cancelled")
+        source = local_path(path)
+        try:
+            source = local_path(source.resolve(strict=True))
+            if source not in durations:
+                durations[source] = probe(source).duration
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+            raise ValueError(f"Cannot import {source.name}. {exc}") from exc
+        clips.append(dict(source=str(source), start=0, end=durations[source]))
+        controls.report(index, len(paths), index)
+    if controls.stop.is_set():
+        raise InterruptedError("Import cancelled")
+    return clips
+
+
+def publish_recordings(store, clips):
+    """Keep a whole selection as a single, reopenable edit without invented event markers."""
+    store.start(clips[0]["source"] if len(clips) == 1 else f"{len(clips)} recordings")
+    path = store.folder / "highlights.edl.json"
+    save(path, dict(project=store.session, clips=clips, aspect_ratio="16:9", output_fps=30))
+    store.import_clips(c | dict(moment=0, label="Imported", score=1.0) for c in clips)
+    return path
 
 
 def add_media(store, path, label, source=None, fps=30, *, seconds_after=None):
@@ -129,6 +161,8 @@ def record(store, source, controls, width, fps, max_seconds, device=None, *, pre
         )
         try:
             if device is not None:
+                if preferences is not None:
+                    check_input(device, preferences.get("input_label"))
                 writer = stack.enter_context(wave.open(str(sound), "wb"))
                 writer.setparams((1, 2, AudioTrack.rate, 0, "NONE", "not compressed"))
                 track = stack.enter_context(AudioTrack(device, 6))

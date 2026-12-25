@@ -22,6 +22,7 @@ OPERATIONS = (
     "League setup",
     "Search",
     "Import",
+    "Import videos",
     "Export",
     "Preview",
     "Demo",
@@ -29,6 +30,8 @@ OPERATIONS = (
     "Checking",
     "Film",
     "Window check",
+    "Find inputs",
+    "Check input",
     "Inspect video",
 )
 NUMBERS = (

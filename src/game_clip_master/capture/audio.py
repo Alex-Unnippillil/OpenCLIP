@@ -8,6 +8,36 @@ from collections import deque
 import numpy as np
 
 
+def input_devices():
+    """Include the audio host so duplicate Windows endpoints can be distinguished."""
+    import sounddevice as sd
+
+    hosts = sd.query_hostapis()
+    return {
+        index: f"{device['name']} ({hosts[device['hostapi']]['name']})"
+        for index, device in enumerate(sd.query_devices())
+        if device["max_input_channels"] > 0
+    }
+
+
+def check_input(device, expected):
+    """Revalidate a saved selection without starting an audio stream."""
+    import sounddevice as sd
+
+    if not expected or input_devices().get(device) != expected:
+        raise ValueError(
+            "Audio input changed. In Settings, use Find inputs and choose it again or turn audio off."
+        )
+    try:
+        sd.check_input_settings(
+            device=device, channels=1, samplerate=AudioTrack.rate, dtype="int16"
+        )
+    except (sd.PortAudioError, ValueError) as exc:
+        raise ValueError(
+            "This input could not confirm 48 kHz mono. Choose another input or turn audio off."
+        ) from exc
+
+
 class AudioTrack:
     rate = 48000
 

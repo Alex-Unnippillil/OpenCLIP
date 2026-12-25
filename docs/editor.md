@@ -1,6 +1,6 @@
 # Editing and AI workflows
 
-For setup and a complete example, follow the [Windows walkthrough](getting-started.md). These controls apply to Game Clip Master 0.13.0.
+For setup and a complete example, follow the [Windows walkthrough](getting-started.md). These controls apply to Game Clip Master 0.13.0 except for the marked preview section.
 
 ## Try the editor in one minute
 
@@ -12,6 +12,25 @@ For setup and a complete example, follow the [Windows walkthrough](getting-start
 ![Qt editor displaying the original Skyline example and three cuts](screens/editor.png)
 
 **Import video** opens a recording as a new edit. **Add video** appends a recording to the existing sequence. From **Clip library**, use **More → Append to sequence** to combine cuts from different sessions. Library **Open** plays the full source. **Edit** opens the selected interval.
+
+## Combine recordings in the preview build
+
+This section requires **0.13.1a1**. Check the lower left of the default sidebar before you start. For a review build, use the [Windows kit](getting-started.md#windows-kit) from the pull request's successful run. Leave updates off while testing it.
+
+1. Open **Editor**. Choose **Try demo** to practice or **Choose videos** to select two local recordings. You can also press **Ctrl+I** or drop the videos into the idle app. Import a Legion JSON separately.
+2. In **Arrange recordings**, select a file. Check its full path below the list if names match. Use **Ctrl+Up** or **Ctrl+Down** to move it. **Delete** removes it from this selection only. Each remaining file becomes one cut.
+3. Choose **Start a new edit** or **Append to the current edit** if a timeline is already open. **Add video** starts in append mode. Choose **Import recordings**. If a file fails inspection, remove it from your selection and retry. Your current sequence stays open.
+4. After appending, **Ctrl+Z** removes the whole group and **Ctrl+Y** restores it. Use **Ctrl+S** for a named copy. Leave originals in place. To open a full imported batch later, choose **Clip library → More → Edit entire session**. **Edit** on an individual card opens just that cut.
+5. Set the frame size and frame rate. Open **H.264 · Auto** beside **Export MP4**, choose the format and select **Test settings**. It writes, inspects and decodes two synthetic video frames in a temporary MP4. The result names the encoder that passed. Changing settings clears the result. A pass does not check source footage, audio or sustained performance.
+6. Choose **Apply settings**. Preview with **Ctrl+P**, then export with **Ctrl+E**. The suggested filename skips existing files. Press **F6** for the status. **Play export** opens the finished MP4. **Show folder** also works if library history could not be updated.
+
+**If the graphics driver stops during export**, Auto can restart the whole sequence once on the CPU with the same codec. Progress returns to the beginning. The finished message names the final encoder. An explicit NVENC, Intel QSV or AMD AMF choice stays on that encoder. To allow a software retry, choose Auto. **Stop** cancels the job.
+
+### Check a recording input in the preview build
+
+Audio starts off. Older preferences with only an input number require a fresh selection. Open **Settings → Recording devices → Find inputs**, select the microphone and audio interface you intend to use, then choose **Check input**. The check asks the driver whether it supports 48 kHz mono. It leaves the microphone stream closed. Verify the selected name in the recording prompt and test a short disposable recording before relying on it.
+
+The app checks the saved number, name and audio interface again before opening the stream. If the device changes, use **Find inputs** and select it again or choose **Off**. Restart the app if a newly connected device is missing. Devices with identical names on the same interface can look alike. Confirm the physical input after changing equipment. OBS manages its own audio.
 
 ## Automatically select moments
 

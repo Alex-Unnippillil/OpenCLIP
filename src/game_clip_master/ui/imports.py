@@ -1,14 +1,215 @@
 """Local recording and sidecar import dialogs, shared with the editor."""
 
+import math
 from pathlib import Path
 
-from PySide6.QtWidgets import QDialog, QFileDialog, QLineEdit
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtWidgets import QDialog, QFileDialog, QLineEdit, QListWidget, QListWidgetItem
 
+from ..games import GAMES
+from ..media import VIDEO, local_path
 from ..moments import highlights, import_events
 from ..vision.models import inventory
 from .widgets import box, button, choice, row, text
 
 VIDEOS = "Video (*.mkv *.mp4 *.mov *.webm *.avi *.m4v *.ts)"
+
+
+def dropped_videos(mime):
+    """Accept an entire file selection or none of it. Never navigate remote URLs."""
+    if not mime.hasUrls():
+        return ()
+    paths = []
+    for url in mime.urls():
+        if not url.isLocalFile() or url.host() or url.hasQuery() or url.hasFragment():
+            return ()
+        path = url.toLocalFile()
+        if path.startswith(("//", "\\")) or Path(path).suffix.lower() not in VIDEO:
+            return ()
+        paths.append(str(Path(path)))
+    return tuple(paths)
+
+
+def parse_marks(value):
+    if not value.strip():
+        return ()
+    times = tuple(float(t) for t in value.split(","))
+    if not all(math.isfinite(t) and t >= 0 for t in times):
+        raise ValueError("Expected nonnegative times.")
+    return times
+
+
+class RecordingOrder(QDialog):
+    """Let the user confirm file order before changing an edit or creating a session."""
+
+    def __init__(self, app, paths, append):
+        super().__init__(app)
+        self.setWindowTitle("Arrange recordings")
+        self.resize(580, 438)
+        form = box(self, pad=18, gap=10)
+        text(form, "Arrange recordings", "headline")
+        text(
+            form, "One cut per file, in the order below. The originals stay in place.", "sub", True
+        )
+        self.items = QListWidget()
+        self.items.setAccessibleName("Recordings in timeline order")
+        self.items.setAccessibleDescription(
+            "Ctrl+Up or Ctrl+Down moves a file. Delete removes it from this list."
+        )
+        self.items.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.items.setTextElideMode(Qt.TextElideMode.ElideMiddle)
+        form.addWidget(self.items, 1)
+        for path in paths:
+            item = QListWidgetItem(Path(path).name)
+            item.setToolTip(str(path))
+            item.setData(Qt.ItemDataRole.UserRole, str(path))
+            item.setData(Qt.ItemDataRole.AccessibleTextRole, str(path))
+            self.items.addItem(item)
+        self.location = text(form, "", "small", True)
+        self.location.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByKeyboard)
+        bar = row(form)
+        self.up = button(bar, "Move up", lambda: self.move(-1), "compact")
+        self.down = button(bar, "Move down", lambda: self.move(1), "compact")
+        self.remove = button(bar, "Remove", lambda: self.move(0), "compact")
+        bar.addStretch()
+        self.position = text(bar, "", "mint")
+        for key, step in (("Ctrl+Up", -1), ("Ctrl+Down", 1), ("Delete", 0)):
+            shortcut = QShortcut(QKeySequence(key), self.items)
+            shortcut.setContext(Qt.ShortcutContext.WidgetShortcut)
+            shortcut.activated.connect(lambda step=step: self.move(step))
+        modes = {"new": "Start a new edit"}
+        if app.library.timeline:
+            modes["append"] = "Append to the current edit"
+        self.destination = choice(
+            form, modes, "append" if append else "new", name="Import destination"
+        )
+        self.destination.setVisible(len(modes) > 1)
+        self.items.currentRowChanged.connect(self.selected)
+        self.items.setCurrentRow(0)
+        self.items.setFocus()
+        bar = row(form)
+        bar.addStretch()
+        button(bar, "Cancel", self.reject, "compact")
+        button(bar, "Import recordings", self.accept, "primary").setDefault(True)
+
+    def selected(self, index):
+        n = self.items.count()
+        self.up.setEnabled(index > 0)
+        self.down.setEnabled(0 <= index < n - 1)
+        self.remove.setEnabled(n > 1)
+        if index >= 0:
+            self.position.setText(f"{index + 1} of {n}")
+            self.location.setText(self.items.item(index).toolTip())
+
+    def move(self, delta):
+        i, n = self.items.currentRow(), self.items.count()
+        if i < 0 or n < 2 or not 0 <= i + delta < n:
+            return
+        item = self.items.takeItem(i)
+        if delta:
+            self.items.insertItem(i + delta, item)
+        self.items.setCurrentRow(min(i + delta, self.items.count() - 1))
+        self.selected(self.items.currentRow())
+        self.items.setFocus()
+
+    def paths(self):
+        return tuple(
+            self.items.item(i).data(Qt.ItemDataRole.UserRole) for i in range(self.items.count())
+        )
+
+
+def choose_recordings(app, paths, *, append=False):
+    if not paths or app.busy:
+        return
+    if len(paths) == 1 and Path(paths[0]).suffix.lower() == ".json" and not append:
+        legion_dialog(app, paths[0])
+        return
+    try:
+        if any(local_path(path).suffix.lower() not in VIDEO for path in paths):
+            raise ValueError("Select only local videos, or import one Legion JSON file separately.")
+    except ValueError as exc:
+        app.status.setText(str(exc))
+        return
+    app.library.transport.pause()
+    if len(paths) > 1:
+        dialog = RecordingOrder(app, paths, append)
+        if dialog.exec():
+            app.library.import_recordings(
+                dialog.paths(), dialog.destination.currentData() == "append"
+            )
+        dialog.deleteLater()
+    elif append:
+        app.library.import_recordings(paths, True)
+    else:
+        import_dialog(app, paths[0])
+
+
+def import_dialog(app, path):
+    dialog = QDialog(app)
+    dialog.setWindowTitle("Import video")
+    form = box(dialog, pad=20, gap=12)
+    dialog.setMinimumWidth(480)
+    text(form, Path(path).name, "headline", True)
+    modes = {"full": "Edit full recording"}
+    if app.library.timeline:
+        modes["append"] = "Append to the current edit"
+    modes.update(
+        {
+            "auto": "Auto highlights · build a timeline",
+            "rank": "Find highlights · activity or AI search",
+            "motion": "Look for motion",
+            **{k: g.name for k, g in GAMES.items()},
+        }
+    )
+    mode = choice(form, modes, "full", name="Import mode")
+    explanation = text(form, "", "sub", True)
+    marks = QLineEdit()
+    marks.setAccessibleName("Optional marks in seconds, separated by commas")
+    marks.setPlaceholderText("Optional marks in seconds, e.g. 15, 56.5")
+    form.addWidget(marks)
+    message = text(form, "", "watch", True)
+    bar = row(form)
+    bar.addStretch()
+    button(bar, "Cancel", dialog.reject)
+    submit = button(bar, "Import", dialog.accept, "primary")
+    submit.setDefault(True)
+
+    def update():
+        key = mode.currentData()
+        explanation.setText(
+            {
+                "full": "Start a new timeline with the entire recording. Trim or export immediately.",
+                "append": "Add this video after the last cut. Undo with Ctrl+Z.",
+                "auto": "Suggest cuts from motion and audio changes. Review them before exporting.",
+                "rank": "Rank moments by activity or search with a locally installed model.",
+                "motion": "Mark movement peaks. This scan can also include menus and transitions.",
+            }.get(key, "Scan the file for events from the selected game profile.")
+        )
+        use_marks = key not in ("full", "append", "rank")
+        marks.setVisible(use_marks)
+        try:
+            if use_marks:
+                parse_marks(marks.text())
+            message.hide()
+            submit.setEnabled(True)
+        except ValueError:
+            message.setText("Enter seconds from zero, separated by commas. For example, 12, 34.5")
+            message.show()
+            submit.setEnabled(False)
+
+    mode.currentIndexChanged.connect(update)
+    marks.textChanged.connect(update)
+    update()
+    if dialog.exec():
+        key = mode.currentData()
+        if key == "rank":
+            find_highlights(app, path)
+        elif key == "append":
+            app.library.import_recordings([path], True)
+        else:
+            app.import_video(path, key, () if key == "full" else parse_marks(marks.text()))
+    dialog.deleteLater()
 
 
 def find_highlights(app, source):

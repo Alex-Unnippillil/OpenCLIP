@@ -88,6 +88,7 @@ def initial(home):
         obs_folder="",
         index_mb=0,
         input_id=None,
+        input_label="",
         hotkey=True,
         league_root="",
     )
@@ -136,6 +137,8 @@ def validate(values):
     ):
         if type(values[key]) is not bool:
             raise ValueError(f"Check {key}")
+    if not isinstance(values["input_label"], str):
+        raise ValueError("Invalid audio input label")
     for key in ("monitor", "input_id"):
         value = values[key]
         if key == "input_id" and value is None:
@@ -163,6 +166,9 @@ class Preferences:
                         for k, v in defaults().items()
                     }
                 self.data = validate(self.data | saved)
+                if self.data["input_id"] is not None and not self.data["input_label"]:
+                    self.data["input_id"] = None
+                    self.warning = "Audio off. Use Settings → Find inputs to confirm the device after updating."
             except (ValueError, TypeError, KeyError, AttributeError, OSError):
                 self.warning = "Settings could not be read. Defaults are active until you save."
 
@@ -360,6 +366,7 @@ def watch(
                         encoder=values["capture_encoder"],
                         max_width=width,
                         audio_device=values["input_id"],
+                        audio_label=values["input_label"],
                         hotkey=values["hotkey"],
                         replay=True,
                         low_impact=values["auto_light"],
@@ -451,6 +458,7 @@ def replay_session(home, values, controls, source, mode="manual", prompt=""):
             encoder=values["capture_encoder"],
             max_width=width,
             audio_device=values["input_id"],
+            audio_label=values["input_label"],
             hotkey=values["hotkey"],
             replay=True,
         )
