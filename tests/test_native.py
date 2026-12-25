@@ -192,7 +192,7 @@ def test_desktop_recovery_dialogs_fit_large_text_and_allow_keyboard_exit(tmp_pat
     pytest.importorskip("PySide6")
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QApplication, QLineEdit, QListWidget
+    from PySide6.QtWidgets import QApplication, QFileDialog, QLineEdit, QListWidget
 
     from game_clip_master.editor import save
     from game_clip_master.ui.appearance import apply_workspace
@@ -237,6 +237,20 @@ def test_desktop_recovery_dialogs_fit_large_text_and_allow_keyboard_exit(tmp_pat
                 assert label.accessibleName() == label.toolTip() == Path(source).name
                 assert label.text().endswith(".mp4")
                 assert label.fontMetrics().horizontalAdvance(label.text()) <= label.width() + 1
+            else:
+                calls = []
+
+                def pick(*args, calls=calls):
+                    calls.append(1)
+                    return str(tmp_path / "replacement.mp4"), ""
+
+                monkeypatch.setattr(QFileDialog, "getOpenFileName", pick)
+                dialog.items.setFocus()
+                for count, key in enumerate((Qt.Key.Key_Return, Qt.Key.Key_Enter), 1):
+                    QTest.keyClick(dialog.items, key)
+                    assert len(calls) == count
+                    assert dialog.pending is None and dialog.confirm.isEnabled()
+                    assert not dialog.checked and dialog.isVisible()
             QTest.keyClick(dialog.items, Qt.Key.Key_Escape)
             assert not dialog.isVisible() and dialog.result() == 0
     finally:

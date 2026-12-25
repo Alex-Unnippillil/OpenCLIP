@@ -20,8 +20,20 @@ from .playback import timecode
 from .widgets import box, button, row, text
 
 
+class FileList(QListWidget):
+    def keyPressEvent(self, event):
+        # Qt can propagate the same Enter to the dialog's newly enabled default
+        # button after the file picker closes. One press must perform one action.
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            event.accept()
+            if not event.isAutoRepeat() and self.currentItem() is not None:
+                self.itemActivated.emit(self.currentItem())
+            return
+        super().keyPressEvent(event)
+
+
 def file_list(form, label):
-    items = QListWidget()
+    items = FileList()
     items.setAccessibleName(label)
     items.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
     items.setTextElideMode(Qt.TextElideMode.ElideMiddle)
