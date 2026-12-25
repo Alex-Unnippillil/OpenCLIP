@@ -2,6 +2,7 @@
 
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
@@ -32,6 +33,16 @@ from .playback import Transport
 from .sequence import SequenceMap
 from .widgets import box, button, choice, clear, panel, row, text
 
+MAX_SECONDS = (2**31 - 1) / 1000  # QSlider positions use signed 32-bit milliseconds.
+
+
+def check_duration(clips):
+    if (
+        any(c["end"] > MAX_SECONDS for c in clips)
+        or sum(c["end"] - c["start"] for c in clips) > MAX_SECONDS
+    ):
+        raise ValueError("Recording or sequence exceeds the desktop timeline's 24.8-day range.")
+
 
 def still(clip, pos, style, ratio, portrait="crop"):
     # A seek into the final frame interval can land beyond the last packet.
@@ -48,8 +59,10 @@ class Library:
         self.pending = {}
         self.timer = QTimer(window)
         self.timer.timeout.connect(self.pictures)
+        self.field_row = None
         self.timeline = None
         self.draft = None
+        self.draft_failed = False
         self.autosave = QTimer(window, singleShot=True, interval=400)
         self.autosave.timeout.connect(self.flush_draft)
         self.durations = {}
@@ -58,6 +71,8 @@ class Library:
         self.frame_key = None
         self.grid_columns = 3
         self.items = []
+        self.filtered = self.items
+        self.search_keys = None
         self.page = 0
 
     @property
@@ -67,9 +82,10 @@ class Library:
     def build(self, layout):
         bar = row(layout)
         self.search = QLineEdit()
+        self.search.setAccessibleName("Search games, events or filenames")
         self.search.setPlaceholderText("Search games, events or files")
         bar.addWidget(self.search, 1)
-        self.archive_filter = choice(bar, {0: "All clips", 1: "Archive"}, 0)
+        self.archive_filter = choice(bar, {0: "All clips", 1: "Archive"}, 0, name="Clip collection")
         button(bar, "Refresh", self.refresh)
         button(bar, "Open folder", lambda: self.open_folder(self.folder), "", "folder")
         self.action = button(bar, "Archive all", self.archive_all)
@@ -85,19 +101,33 @@ class Library:
         self.next = button(bar, "Next", lambda: self.turn(1))
 
     def turn(self, n):
-        self.page = max(0, self.page + n)
+        self.page = max(0, min((len(self.filtered) - 1) // 9, self.page + n))
         self.draw()
 
     def refresh(self):
         try:
             with Store(self.folder) as store:
                 self.items = store.library(bool(self.archive_filter.currentData()))
+            self.search_keys = None
             self.filter()
         except Exception as exc:
             self.app.status.setText(str(exc))
 
     def filter(self):
         self.page = 0
+        query = self.search.text().strip().casefold()
+        self.filtered = self.items
+        if query:
+            # Names can be expensive to extract for a long recording history.
+            # Build the keys once per collection, only when the user searches.
+            if self.search_keys is None:
+                self.search_keys = [
+                    f"{Path(i['source']).name} {i['label']} {Path(i['path']).name}".casefold()
+                    for i in self.items
+                ]
+            self.filtered = [
+                item for item, key in zip(self.items, self.search_keys, strict=True) if query in key
+            ]
         self.draw()
 
     def draw(self):
@@ -107,13 +137,7 @@ class Library:
                 del self.pending[future]
         clear(self.grid)
         archived = self.archive_filter.currentData()
-        query = self.search.text().strip().casefold()
-        self.filtered = [
-            item
-            for item in self.items
-            if query
-            in f"{Path(item['source']).name} {item['label']} {Path(item['path']).name}".casefold()
-        ]
+        query = self.search.text().strip()
         total = len(self.filtered)
         self.action.setText("Restore all" if archived else "Archive all")
         self.action.setEnabled(bool(total) and not query)
@@ -162,11 +186,14 @@ class Library:
             subtitle.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
             text(card, item["started"] + " UTC", "small")
             bar = row(card, 4)
-            button(bar, "Edit", lambda it=item: self.load(it["edl"], it), "primary")
-            button(bar, "Open", lambda it=item: self.open_media(it)).setToolTip(
-                "Play the source file in your video player"
-            )
-            button(bar, "More", lambda it=item: self.more(it), "ghost")
+            edit = button(bar, "Edit", lambda it=item: self.load(it["edl"], it), "primary")
+            play = button(bar, "Open", lambda it=item: self.open_media(it))
+            play.setToolTip("Play the source file in your video player")
+            more = button(bar, "More", lambda it=item: self.more(it), "ghost")
+            for action in (edit, play, more):
+                action.setAccessibleName(
+                    f"{action.text()} {item['label']}, {name}, {item['offset']:.2f} seconds"
+                )
         self.timer.start(75)
 
     def pictures(self):
@@ -192,7 +219,7 @@ class Library:
                         self.thumbs[widget] = QIcon(pix)
                         if self.timeline and self.app.values["show_thumbs"]:
                             for i, c in enumerate(self.timeline.clips):
-                                if widget == (c["source"], c["start"]):
+                                if widget == (c["source"], c["start"], c["end"]):
                                     self.list.item(i).setIcon(self.thumbs[widget])
                     else:
                         widget.setPixmap(
@@ -308,6 +335,7 @@ class Library:
         self.drafts_button = button(bar, "Drafts", self.drafts, "compact")
         self.drafts_button.setToolTip("Reopen an automatically saved edit")
         self.save_button = button(bar, "Save a copy", self.save_plan, "compact")
+        self.save_button.setToolTip("Save a new edit list (Ctrl+S or Ctrl+Shift+S)")
         self.undo_button = button(bar, "", self.undo, "compact", "undo")
         self.redo_button = button(bar, "", lambda: self.undo(True), "compact", "redo")
         for b in (self.undo_button, self.redo_button):
@@ -361,6 +389,9 @@ class Library:
         self.list.setSpacing(2)
         self.list.setIconSize(QSize(62, 38))
         self.list.setAccessibleName("Cuts in export order")
+        self.list.setAccessibleDescription(
+            "Up or Down selects a cut. Ctrl+Up or Ctrl+Down moves it. Space plays or pauses."
+        )
         self.list.currentRowChanged.connect(self.selected)
         left.addWidget(self.list, 1)
         self.total = text(left, "Add a video to start an edit.", "sub", True)
@@ -385,12 +416,18 @@ class Library:
             field = QDoubleSpinBox()
             field.setButtonSymbols(QDoubleSpinBox.ButtonSymbols.NoButtons)
             field.setAccessibleName(title + " point in seconds")
-            field.setRange(0, 999999)
             field.setDecimals(3)
+            field.setRange(0, MAX_SECONDS)
             field.setSingleStep(0.1)
             field.setMinimumWidth(65)
             field.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
             bar.addWidget(field, 1)
+            field.setToolTip(
+                "Apply now or continue editing to keep the trim. Esc resets both points."
+            )
+            reset = QShortcut(QKeySequence("Esc"), field)
+            reset.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            reset.activated.connect(self.reset_trim)
             self.fields.append(field)
         self.apply = button(bar, "Apply", self.trim, "compact")
         self.split_button = button(bar, "Split", self.split, "compact")
@@ -404,15 +441,17 @@ class Library:
         self.export_options = row(self.export_row, 8)
         bar = row(self.export_options, 8)
         text(bar, "Style", "sub")
-        self.style = choice(bar, list(STYLES), self.app.values["style"], self.app.play_style)
+        self.style = choice(
+            bar, list(STYLES), self.app.values["style"], self.app.play_style, name="Video style"
+        )
         text(bar, "Frame", "sub")
-        self.ratio = choice(bar, ["16:9", "9:16"], "16:9")
+        self.ratio = choice(bar, ["16:9", "9:16"], "16:9", name="Aspect ratio")
         self.ratio.currentIndexChanged.connect(self.refresh_still)
         bar = row(self.export_options, 8)
         text(bar, "FPS", "sub")
-        self.fps = choice(bar, [24, 25, 30, 50, 60, 120], 30)
+        self.fps = choice(bar, [24, 25, 30, 50, 60, 120], 30, name="Output frames per second")
         text(bar, "Size", "sub")
-        self.side = choice(bar, [720, 1080, 1440, 2160], 1080)
+        self.side = choice(bar, [720, 1080, 1440, 2160], 1080, name="Short side in pixels")
         bar.addStretch()
         actions = row(self.export_row, 7)
         self.format_button = button(
@@ -431,8 +470,19 @@ class Library:
         for control in (self.style, self.ratio, self.fps, self.side):
             control.currentIndexChanged.connect(self.schedule_draft)
         self.controls()
+        # Leave Space to the focused button or field. Page-wide shortcuts
+        # otherwise intercept it before Qt can activate the intended control.
+        for widget in (self.list, self.sequence, self.transport.scrub):
+            shortcut = QShortcut(QKeySequence("Space"), widget)
+            shortcut.setContext(Qt.ShortcutContext.WidgetShortcut)
+            shortcut.setAutoRepeat(False)
+            shortcut.activated.connect(self.transport.toggle)
         for key, action in [
-            ("Space", self.transport.toggle),
+            ("K", self.transport.toggle),
+            ("Ctrl+O", self.pick),
+            ("Ctrl+E", self.export),
+            ("Ctrl+Up", lambda: self.change(-1)),
+            ("Ctrl+Down", lambda: self.change(1)),
             ("S", self.split),
             ("I", lambda: self.mark(0)),
             ("O", lambda: self.mark(1)),
@@ -440,12 +490,14 @@ class Library:
             ("Ctrl+P", self.review),
             ("Ctrl+Y", lambda: self.undo(True)),
             ("Ctrl+Shift+Z", lambda: self.undo(True)),
+            ("Ctrl+S", self.save_plan),
             ("Ctrl+Shift+S", self.save_plan),
             ("Ctrl+Left", lambda: self.step(-1)),
             ("Ctrl+Right", lambda: self.step(1)),
         ]:
             shortcut = QShortcut(QKeySequence(key), self.app.views["Editor"])
             shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            shortcut.setAutoRepeat(key in ("Ctrl+Left", "Ctrl+Right"))
             shortcut.activated.connect(action)
 
     def fit_editor(self, width):
@@ -532,7 +584,7 @@ class Library:
     def audio(self):
         from .audio import Mixer
 
-        if self.current():
+        if self.current() and self.trim():
             self.transport.pause()
             dialog = Mixer(self)
             if dialog.exec():
@@ -545,7 +597,7 @@ class Library:
     def track(self):
         from .tracking import TrackDialog
 
-        if clip := self.current():
+        if self.trim() and (clip := self.current()):
             self.transport.pause()
             dialog = TrackDialog(self)
             if dialog.exec():
@@ -571,7 +623,7 @@ class Library:
     def cut_tools(self):
         from .cut_tools import CutTools
 
-        if self.current() and not self.app.busy:
+        if self.current() and self.trim() and not self.app.busy:
             self.transport.pause()
             dialog = CutTools(self)
             dialog.exec()
@@ -580,7 +632,7 @@ class Library:
     def make_reel(self):
         from .reel import ReelDialog
 
-        if self.current() and not self.app.busy:
+        if self.current() and self.trim() and not self.app.busy:
             self.transport.pause()
             dialog = ReelDialog(self)
             if dialog.exec():
@@ -593,7 +645,7 @@ class Library:
     def finish_edit(self):
         from .finishing import FinishDialog
 
-        if self.current():
+        if self.current() and self.trim():
             self.transport.pause()
             dialog = FinishDialog(self)
             if dialog.exec():
@@ -607,7 +659,7 @@ class Library:
     def titles(self):
         from .titles import TitleDialog
 
-        if self.current():
+        if self.current() and self.trim():
             self.transport.pause()
             dialog = TitleDialog(self)
             if dialog.exec():
@@ -621,6 +673,8 @@ class Library:
     def director(self):
         from .director import Director
 
+        if not self.trim():
+            return
         self.transport.pause()
         try:
             Director(self).run()
@@ -630,14 +684,14 @@ class Library:
     def captions(self):
         from .captions import Captions
 
-        if self.current():
+        if self.current() and self.trim():
             self.transport.pause()
             dialog = Captions(self)
             dialog.exec()
             dialog.deleteLater()
 
     def search_source(self):
-        if clip := self.current():
+        if self.trim() and (clip := self.current()):
             self.transport.pause()
             find_highlights(self.app, clip["source"])
 
@@ -681,6 +735,9 @@ class Library:
         self.app.run("Inspect video", lambda: probe(path), append)
 
     def append(self, clip):
+        if not self.trim():
+            return
+        check_duration([*self.timeline.clips, clip])
         index = self.timeline.append(self.list.currentRow(), clip)
         self.rebuild(index)
         self.app.show_page("Editor")
@@ -712,49 +769,109 @@ class Library:
         if self.timeline and self.draft:
             self.autosave.start()
 
+    def switch_folder(self):
+        if self.timeline:
+            self.draft = Path(self.folder) / "drafts" / f"{uuid4().hex}.edl.json"
+            self.drafts_button.setToolTip("Next change saves to the new library")
+        self.page = 0
+        self.search.clear()
+        self.refresh()
+
+    def preserve_edit(self):
+        """Retry a failed timed save before switching projects or closing."""
+        if not self.trim():
+            self.app.show_page("Editor")
+            self.fields[1].setFocus()
+            return False
+        if self.autosave.isActive() or self.draft_failed:
+            if not self.flush_draft():
+                self.app.show_page("Editor")
+                self.save_button.setFocus()
+                return False
+        return True
+
     def flush_draft(self):
         self.autosave.stop()
         if not self.draft:
-            return
+            return True
         temp = self.draft.with_name(uuid4().hex + ".tmp")
         try:
             self.draft.parent.mkdir(parents=True, exist_ok=True)
             self.write(temp)
-            temp.replace(self.draft)
+            try:
+                temp.replace(self.draft)
+            except OSError:
+                with suppress(OSError):
+                    temp.unlink(missing_ok=True)
+                raise
+            self.draft_failed = False
             self.drafts_button.setToolTip("Last autosave " + datetime.now().strftime("%H:%M:%S"))
+            return True
         except (OSError, ValueError) as exc:
+            self.draft_failed = True
             self.app.status.setText("Autosave failed. Use Save a copy. " + str(exc)[:85])
+            return False
+
+    def recent_drafts(self):
+        root = Path(self.folder) / "drafts"
+        for path in sorted(
+            root.glob("*.edl.json"), key=lambda p: p.stat().st_mtime_ns, reverse=True
+        ):
+            try:
+                clips = Timeline(path).clips
+                check_duration(clips)
+                if all(Path(source).is_file() for source in {c["source"] for c in clips}):
+                    yield path, clips
+            except (ValueError, OSError):
+                continue
+
+    def resume(self):
+        if not self.preserve_edit():
+            return
+        try:
+            item = next(self.recent_drafts(), None)
+            if item is None:
+                self.app.status.setText(
+                    "No usable draft in this library. Try demo or Import video."
+                )
+                return
+            path, clips = item
+            if path == self.draft:
+                self.app.show_page("Editor")
+                self.list.setFocus()
+            elif not self.load(path):
+                return
+            self.app.status.setText(f"Resumed draft · {Path(clips[0]['source']).name}")
+        except OSError as exc:
+            self.app.status.setText(str(exc))
 
     def drafts(self):
         from PySide6.QtWidgets import QMenu
 
         self.transport.pause()
-        if self.autosave.isActive():
-            self.flush_draft()
+        if not self.preserve_edit():
+            return
         root = Path(self.folder) / "drafts"
         try:
-            files = sorted(root.glob("*.edl.json"), key=lambda p: p.stat().st_mtime, reverse=True)
-            if not files:
-                self.app.status.setText(
-                    "Edits are saved here after you change a cut or export setting."
-                )
-                return
             menu = QMenu(self.app)
             menu.setStyleSheet(
                 "QMenu{background:#1c2435;padding:5px;}QMenu::item{padding:7px;}QMenu::item:selected{background:#27504c;}"
             )
-            for path in files[:10]:
+            for path, clips in self.recent_drafts():
                 date = datetime.fromtimestamp(path.stat().st_mtime).strftime("%b %d  %H:%M")
-                try:
-                    clips = Timeline(path).clips
-                except (ValueError, OSError):
-                    continue
                 title = Path(clips[0]["source"]).name[:36].replace("&", "&&")
                 menu.addAction(
-                    f"{date}    ·    {title}    ({len(clips)})", lambda p=path: self.load(p)
+                    f"{date}    ·    {title}    ({len(clips)})",
+                    lambda checked=False, p=path: self.load(p),
                 )
+                if len(menu.actions()) == 10:
+                    break
+            if not menu.actions():
+                menu.addAction("No usable drafts in this library").setEnabled(False)
             menu.addSeparator()
-            menu.addAction("Open drafts folder", lambda: self.open_folder(root))
+            menu.addAction("Open drafts folder", lambda: self.open_folder(root)).setEnabled(
+                root.is_dir()
+            )
             menu.exec(self.drafts_button.mapToGlobal(self.drafts_button.rect().bottomLeft()))
             menu.deleteLater()
         except OSError as exc:
@@ -790,17 +907,23 @@ class Library:
         if self.app.busy:
             self.app.status.setText("Finish capture before editing.")
             return
+        if not self.preserve_edit():
+            return False
         try:
             plan = Timeline(path)
             if item:
                 plan.clips[:] = [self.match(plan, item)]
-            if self.autosave.isActive():
-                self.flush_draft()
+            check_duration(plan.clips)
+            for source in dict.fromkeys(c["source"] for c in plan.clips):
+                if not Path(source).is_file():
+                    raise ValueError(
+                        f"Missing recording. Restore it before reopening this edit: {source}"
+                    )
             self.draft = None
+            self.clear_previews()
             self.transport.close()
             self.sequence.zoom = 1
             self.timeline = plan
-            self.durations.clear()
             self.reviewed_mix = False
             self.format_label()
             self.ratio.blockSignals(True)
@@ -816,33 +939,46 @@ class Library:
             self.fps.setCurrentIndex(self.fps.findData(fps))
             self.app.show_page("Editor")
             self.rebuild(0)
+            self.list.setFocus()
             self.draft = Path(self.folder) / "drafts" / f"{uuid4().hex}.edl.json"
             return True
         except (ValueError, OSError) as exc:
             self.app.status.setText(str(exc))
 
+    def describe_cut(self, item, n, clip):
+        length = clip["end"] - clip["start"]
+        name = clip.get("label", Path(clip["source"]).name)
+        item.setText(
+            f"{n:02}   {name[:22] + ('…' if len(name) > 22 else '')}\n        {length:.2f} s"
+        )
+        item.setToolTip(f"{name}\n{clip['source']}\n{clip['start']:.3f} – {clip['end']:.3f} s")
+        item.setData(
+            Qt.ItemDataRole.AccessibleTextRole,
+            f"Cut {n} of {len(self.timeline.clips)}, {name}, "
+            f"in {clip['start']:.3f}, out {clip['end']:.3f} seconds",
+        )
+        if n > 1 and clip.get("transition", "cut") != "cut":
+            item.setText(item.text() + "   ·   " + clip["transition"].title())
+        if clip.get("track"):
+            item.setText(item.text() + "   ·   Tracked")
+
+    def update_total(self):
+        self.sequence.rebuild()
+        count = self.list.count()
+        total = self.sequence.times[-1]
+        self.total.setText(f"{count} cut{'s' if count != 1 else ''}    /    {total:.2f} seconds")
+
     def rebuild(self, index, position=None):
         self.transport.pause(False)
+        self.field_row = None
         self.list.blockSignals(True)
         self.list.clear()
-        total = 0
         for n, clip in enumerate(self.timeline.clips, 1):
-            length = clip["end"] - clip["start"]
-            total += length
-            name = clip.get("label", Path(clip["source"]).name)
-            item = QListWidgetItem(
-                f"{n:02}   {name[:22] + ('…' if len(name) > 22 else '')}\n        {length:.2f} s"
-            )
-            item.setToolTip(f"{name}\n{clip['source']}\n{clip['start']:.3f} – {clip['end']:.3f} s")
-            if n > 1 and clip.get("transition", "cut") != "cut":
-                item.setText(item.text() + "   ·   " + clip["transition"].title())
-            if clip.get("track"):
-                item.setText(item.text() + "   ·   Tracked")
+            item = QListWidgetItem()
+            self.describe_cut(item, n, clip)
             self.list.addItem(item)
-        count = self.list.count()
-        self.total.setText(f"{count} cut{'s' if count != 1 else ''}    /    {total:.2f} seconds")
         self.list.blockSignals(False)
-        self.sequence.rebuild()
+        self.update_total()
         self.show_timeline()
         self.new_position = position
         self.list.setCurrentRow(index)
@@ -857,7 +993,7 @@ class Library:
         for i in range(first, min(first + 10, self.list.count())):
             item = self.list.item(i)
             clip = self.timeline.clips[i]
-            key = (clip["source"], clip["start"])
+            key = (clip["source"], clip["start"], clip["end"])
             if key in self.thumbs:
                 item.setIcon(self.thumbs[key])
             elif item.icon().isNull() and key not in self.pending.values():
@@ -865,6 +1001,14 @@ class Library:
                 self.timer.start(65)
 
     def selected(self):
+        # Commit the previous row without replacing QListWidget items during a Qt selection signal.
+        if not self.trim():
+            self.list.blockSignals(True)
+            self.list.setCurrentRow(self.field_row)
+            self.list.blockSignals(False)
+            self.new_position = None
+            return
+        self.field_row = self.list.currentRow()
         clip = self.current()
         self.controls()
         if not clip:
@@ -875,8 +1019,7 @@ class Library:
         ):
             self.pending[self.workers.submit(probe, clip["source"])] = Path(clip["source"])
             self.timer.start(50)
-        self.fields[0].setValue(clip["start"])
-        self.fields[1].setValue(clip["end"])
+        self.reset_trim()
         self.transport.set_clip(clip, self.new_position)
         self.fit_editor(self.app.stack.width() - 28)
         self.new_position = None
@@ -891,7 +1034,7 @@ class Library:
             self.hint.setText(f"{label}    ·    {clip['moment']:.3f} s{where}{score}")
         else:
             self.hint.setText(
-                "Space plays the sequence   ·   I / O set points   ·   S splits   ·   Ctrl+P previews your edits"
+                "K plays the sequence   ·   I / O set points   ·   S splits   ·   Ctrl+P previews your edits"
             )
 
     def cancel_still(self):
@@ -912,6 +1055,7 @@ class Library:
                 info.st_mtime_ns,
                 info.st_size,
                 clip["start"],
+                clip["end"],
                 pos,
                 self.style.currentText(),
                 self.ratio.currentText(),
@@ -947,12 +1091,21 @@ class Library:
     def mark(self, index):
         if self.current():
             self.transport.pause()
-            self.fields[index].setValue(self.transport.scrub.value() / 1000)
-            self.app.status.setText("Press Apply to keep the new in and out points.")
+            bar = self.transport.scrub
+            # End is exclusive. Marking the last playable millisecond should retain it.
+            value = (
+                self.current()["end"]
+                if index and bar.value() == bar.maximum()
+                else bar.value() / 1000
+            )
+            self.fields[index].setValue(value)
+            self.app.status.setText(
+                "Apply now or keep editing to use these points. Esc in a field resets them."
+            )
 
     def split(self):
         i = self.list.currentRow()
-        if i < 0:
+        if i < 0 or not self.trim():
             return
         try:
             index = self.timeline.split(
@@ -963,12 +1116,16 @@ class Library:
             self.app.status.setText(str(exc))
 
     def undo(self, redo=False):
+        if self.current() and self.pending_trim():
+            self.reset_trim()
+            self.app.status.setText("Pending trim reset.")
+            return
         if self.current() and (self.timeline.future if redo else self.timeline.past):
             self.rebuild(self.timeline.restore(self.list.currentRow(), redo))
 
     def change(self, step):
         i = self.list.currentRow()
-        if i < 0:
+        if i < 0 or not self.trim():
             return
         try:
             if step:
@@ -979,21 +1136,62 @@ class Library:
         except ValueError as exc:
             self.app.status.setText(str(exc))
 
+    def reset_trim(self):
+        if clip := self.current():
+            self.fields[0].setValue(clip["start"])
+            self.fields[1].setValue(clip["end"])
+            self.displayed = tuple(field.value() for field in self.fields)
+
+    def pending_trim(self):
+        return (
+            self.field_row is not None
+            and self.field_row >= 0
+            and any(
+                field.value() != old for field, old in zip(self.fields, self.displayed, strict=True)
+            )
+        )
+
+    def trim_cut(self, i, start, end):
+        clips = self.timeline.clips
+        limit = self.durations.get(clips[i]["source"])
+        if limit and end > limit + 0.001:
+            raise ValueError(f"This recording ends at {limit:.3f} s. Move Out earlier.")
+        if end - start < 1 / self.fps.currentData() - 1e-7:
+            raise ValueError("Keep at least one frame between In and Out.")
+        proposed = clips.copy()
+        proposed[i] = clips[i] | {"start": start, "end": end}
+        check_duration(proposed)
+        self.timeline.trim(i, start, end)
+
     def trim(self):
-        i = self.list.currentRow()
-        if i < 0:
-            return
+        if not self.pending_trim():
+            return True
+        i = self.field_row
+        clip = self.timeline.clips[i]
         try:
-            start, end = (field.value() for field in self.fields)
-            limit = self.durations.get(self.current()["source"])
-            if limit and end > limit + 0.001:
-                raise ValueError(f"This recording ends at {limit:.3f} s. Move Out earlier.")
-            if end - start < 1 / self.fps.currentData() - 1e-7:
-                raise ValueError("Keep at least one frame between In and Out.")
-            self.timeline.trim(i, start, end)
-            self.rebuild(i)
+            # Preserve exact sub-millisecond bounds on whichever side was left untouched.
+            start, end = (
+                field.value() if field.value() != old else clip[key]
+                for field, old, key in zip(
+                    self.fields, self.displayed, ("start", "end"), strict=True
+                )
+            )
+            self.trim_cut(i, start, end)
         except ValueError as exc:
-            self.app.status.setText(str(exc))
+            self.transport.pause(False)
+            self.app.status.setText(f"{exc} Fix the trim or press Esc in a field.")
+            self.fields[1].setFocus()
+            return False
+        if self.list.currentRow() == i:
+            self.rebuild(i, self.transport.scrub.value())
+        else:
+            item = self.list.item(i)
+            self.describe_cut(item, i + 1, self.timeline.clips[i])
+            item.setIcon(QIcon())
+            self.update_total()
+            self.reload_thumbs.start()
+            self.schedule_draft()
+        return True
 
     def write(self, dest):
         side = self.side.currentData()
@@ -1006,19 +1204,22 @@ class Library:
         )
 
     def save_plan(self):
-        if self.timeline:
+        if self.timeline and self.trim():
             dest, _ = QFileDialog.getSaveFileName(
                 self.app, "Save new edit list", "", "Edit list (*.json)"
             )
             if dest:
                 try:
+                    if not Path(dest).suffix:
+                        dest += ".json"
                     self.write(dest)
+                    self.draft_failed = False
                     self.app.status.setText(f"Saved {dest}")
                 except (OSError, ValueError) as exc:
                     self.app.status.setText(str(exc))
 
     def ready_to_render(self):
-        if not self.timeline or self.app.busy:
+        if not self.timeline or self.app.busy or not self.trim():
             return False
         if not self.reviewed_mix and "mix" in self.timeline.plan:
             mix = self.timeline.plan["mix"]
@@ -1063,6 +1264,8 @@ class Library:
                 str(Path(self.folder) / "Highlights.mp4"),
                 "MP4 (*.mp4)",
             )
+            if path and not Path(path).suffix:
+                path += ".mp4"
         if not path:
             return
         try:
@@ -1089,9 +1292,19 @@ class Library:
         except (ValueError, OSError) as exc:
             self.app.status.setText(str(exc))
 
+    def clear_previews(self):
+        # Keep library cards independent from editor jobs. A completed probe
+        # or thumbnail for an old project must never update the next one.
+        for future, target in list(self.pending.items()):
+            if target is self.poster or isinstance(target, (tuple, Path)):
+                future.cancel()
+                del self.pending[future]
+        self.thumbs.clear()
+        self.stills.clear()
+        self.durations.clear()
+
     def close(self):
-        if self.autosave.isActive():
-            self.flush_draft()
+        self.autosave.stop()
         self.timer.stop()
         self.transport.close()
         self.reload_thumbs.stop()

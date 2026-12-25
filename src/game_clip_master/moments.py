@@ -57,9 +57,7 @@ def publish(home, title, clips):
         store.start(title)
         edl = store.folder / "highlights.edl.json"
         save(edl, dict(project=store.session, aspect_ratio="16:9", output_fps=30, clips=clips))
-        for c in clips:
-            key = store.event(c["moment"], c["label"], c.get("score"))
-            store.attach(key, c["start"], c["end"], c["source"])
+        store.import_clips(clips)
         return {"session": store.session, "edl": str(edl), "events": len(clips)}
 
 
@@ -72,7 +70,10 @@ def read_events(metadata):
     path = local_path(local_path(metadata).resolve(strict=True))
     if path.suffix.lower() != ".json" or path.stat().st_size > 4_000_000:
         raise ValueError("Choose a videoInfo JSON file up to 4 MB.")
-    data = json.loads(path.read_text(encoding="utf-8-sig"))
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except RecursionError as exc:
+        raise ValueError("Unexpected nesting in the video metadata.") from exc
     try:
         videos = data["small_videos"]["videos"]
     except (TypeError, KeyError) as exc:
@@ -103,6 +104,7 @@ def import_events(metadata, directory, home, *, unit, seconds=10, controls=None)
         raise ValueError("Choose the folder containing the recordings.")
     clips = []
     seen = set()
+    sources = {}
     for name, events in read_events(metadata):
         if controls.stop.is_set():
             raise InterruptedError("Import cancelled")
@@ -111,9 +113,13 @@ def import_events(metadata, directory, home, *, unit, seconds=10, controls=None)
         path = local_path((root / name).resolve(strict=True))
         if path.parent != root:
             raise ValueError("A video points outside the selected folder.")
-        media = probe(path)
+        if path not in sources:
+            sources[path] = probe(path)
+        media = sources[path]
         moments = []
         for event in events:
+            if controls.stop.is_set():
+                raise InterruptedError("Import cancelled")
             if not isinstance(event, dict) or type(event.get("event")) is not int:
                 raise ValueError(f"Invalid event ID in {name}")
             code, raw = event["event"], event.get("timestamp")
@@ -133,6 +139,8 @@ def import_events(metadata, directory, home, *, unit, seconds=10, controls=None)
             moments.append(Moment(time, EVENTS.get(code, f"Event {code}")))
         clips.extend(m.cut(media, seconds) for m in sorted(moments, key=lambda x: x.time))
         controls.report(0, 0, len(clips))
+    if controls.stop.is_set():
+        raise InterruptedError("Import cancelled")
     return publish(home, "Legion highlights", clips)
 
 

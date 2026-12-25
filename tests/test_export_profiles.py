@@ -173,6 +173,114 @@ def test_render_exact_frame_count_and_rate_across_fractional_cuts(tmp_path, samp
     assert "00:00:01,779 --> 00:00:01,986" in subs and "Goal 5" in subs
 
 
+def test_inside_a_frame_does_not_use_the_next_picture_or_lose_the_last(tmp_path):
+    from io import BytesIO
+
+    from PIL import Image
+
+    source = tmp_path / "red then blue.mp4"
+    run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=red:s=128x72:r=10:d=0.1[r];color=blue:s=128x72:r=10:d=0.1[b];[r][b]concat=n=2:v=1:a=0",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=48000:cl=stereo:d=0.2",
+            "-r",
+            "10",
+            "-c:v",
+            "libx264",
+            "-c:a",
+            "aac",
+            str(source),
+        ]
+    )
+    original = source.read_bytes()
+    clips = [
+        dict(source=str(source), start=start, end=end) for start, end in [(0.02, 0.06), (0.12, 0.2)]
+    ]
+
+    def color(clip):
+        with Image.open(BytesIO(preview(clip))) as image:
+            r, _, b = image.convert("RGB").getpixel((160, 90))
+            return "red" if r > 200 and b < 30 else "blue" if b > 200 and r < 30 else "other"
+
+    assert [color(c) for c in clips] == ["red", "blue"]
+    for i, cuts in enumerate([clips[-1:], clips]):
+        path = tmp_path / f"trim{i}.json"
+        video = path.with_suffix(".mp4")
+        save(path, dict(project="clock", clips=cuts, output_fps=30, aspect_ratio="16:9"))
+        render(path, video, 72, device="cpu")
+        result = probe(video)
+        assert result.audio and result.frames == (2 if i == 0 else 4)
+        assert color(dict(source=str(video), start=0)) == ("blue" if i == 0 else "red")
+        assert color(dict(source=str(video), start=result.duration - 0.01)) == "blue"
+    assert source.read_bytes() == original
+
+
+def test_separate_readers_keep_audio_and_direct_subtitles(sample, tmp_path, monkeypatch):
+    import numpy as np
+
+    from game_clip_master.processes import run_tool
+
+    monkeypatch.setattr("game_clip_master.editor.render.separate_audio_input", lambda: True)
+    source = sample()
+    clip = dict(
+        source=str(source),
+        start=1.4,
+        end=2.4,
+        captions=[dict(start=1.6, end=2.2, text="Final round")],
+    )
+    path, output = tmp_path / "direct.json", tmp_path / "direct.mp4"
+    save(path, dict(project="direct", clips=[clip], output_fps=30, aspect_ratio="16:9"))
+    render(path, output, 72, device="cpu")
+    assert probe(output).frames == 30
+    subs = run(["ffmpeg", "-v", "error", "-i", str(output), "-map", "0:s", "-f", "srt", "-"])
+    assert "00:00:00,200 --> 00:00:00,800" in subs and "Final round" in subs
+    pcm = run_tool(
+        ["ffmpeg", "-v", "error", "-i", str(output), "-map", "0:a", "-ac", "1", "-f", "f32le", "-"],
+        check=True,
+        capture_output=True,
+        timeout=15,
+    )
+    samples = np.frombuffer(pcm.stdout, dtype="<f4")
+    assert len(samples) >= 47000 and np.std(samples[6000:42000]) > 0.01
+
+
+@pytest.mark.parametrize("suffix", [".ts", ".mkv"])
+def test_nonzero_timestamps_and_long_gop(sample, tmp_path, suffix):
+    video = tmp_path / ("recording" + suffix)
+    run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-i",
+            str(sample()),
+            "-c",
+            "copy",
+            "-output_ts_offset",
+            "5",
+            str(video),
+        ]
+    )
+    assert probe(video).duration == pytest.approx(3, abs=0.15)
+    clip = dict(source=str(video), start=1.4, end=2.4)
+    assert preview(clip)
+    path = tmp_path / "offset.json"
+    save(path, dict(project="offset", clips=[clip], output_fps=30, aspect_ratio="16:9"))
+    output = tmp_path / "export.mp4"
+    render(path, output, 72, device="cpu")
+    media = probe(output)
+    assert media.frames == 30 and media.audio and media.duration == pytest.approx(1)
+
+
 def test_replay_remux_preserves_video_and_both_audio_tracks(tmp_path, sample):
     from game_clip_master.controls import Controls
     from game_clip_master.editor.render import remux

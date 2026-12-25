@@ -7,7 +7,7 @@
 [Setup]
 AppId=OpenCLIP-GameClipMaster-{#Build}
 AppName=Game Clip Master
-AppVersion=0.12.0 ({#Build})
+AppVersion=0.13.0 ({#Build})
 AppPublisher=Game Clip Master contributors
 AppPublisherURL=https://github.com/Alex-Unnippillil/OpenCLIP
 AppSupportURL=https://github.com/Alex-Unnippillil/OpenCLIP/issues
@@ -57,7 +57,7 @@ function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoType
   MemoComponentsInfo, MemoGroupInfo, MemoTasksInfo: String): String;
 begin
   Result := 'Installs for your account with a private Python runtime.' + NewLine +
-    'If FFmpeg or ffprobe is missing, Setup downloads and verifies the media tools.' +
+    'If FFmpeg or ffprobe is missing or incompatible, Setup downloads and verifies the media tools.' +
     NewLine + NewLine + ExpandConstant('{app}');
 end;
 

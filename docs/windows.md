@@ -1,15 +1,36 @@
 # Windows installation and device acceptance
 
+**New to the editor?** [Choose one installation and make your first MP4](getting-started.md). [Build from source](getting-started.md#source-checkout) or [use the Windows kit](getting-started.md#windows-kit) if needed.
+
 ## Windows setup
 
 1. Download [OpenCLIP-Setup-x64.exe](https://github.com/Alex-Unnippillil/OpenCLIP/releases/latest/download/OpenCLIP-Setup-x64.exe) from [this repository's latest release](https://github.com/Alex-Unnippillil/OpenCLIP/releases/latest). Use Windows 11 x64. The installer is unsigned. Follow your device's policy for unsigned programs. To check the download, compare the output of `Get-FileHash .\OpenCLIP-Setup-x64.exe -Algorithm SHA256` in PowerShell with the [published hash](https://github.com/Alex-Unnippillil/OpenCLIP/releases/latest/download/OpenCLIP-Setup-x64.exe.sha256) from the same release.
-2. Double-click the EXE. Setup includes private Python 3.12, Tk, the Qt desktop and its dependencies. It installs for your account under `%LOCALAPPDATA%\Programs\GameClipMaster\windows-<build>`. If FFmpeg or ffprobe is missing, Setup downloads the Gyan 9.1 archive over HTTPS, verifies the pinned SHA-256 and extracts only those two tools. Allow time for that download. Setup leaves your PATH and drivers alone.
-3. Open **Game Clip Master** from Start or the desktop. Try **Capture → Try demo**, trim and **Export MP4** before recording a match. Pretrained models and the separate Studio application are optional.
+2. Double-click the EXE. Setup includes private Python 3.12, Tk, the Qt desktop and its dependencies. It installs for your account under `%LOCALAPPDATA%\Programs\GameClipMaster\windows-<build>`. If either media tool is missing, the encoder list lacks libx264 or AAC, or ffprobe fails its version check, Setup downloads the Gyan 9.1 archive over HTTPS, verifies the pinned SHA-256 and extracts only those two tools. Allow time for that download. Setup leaves your PATH and drivers alone.
+3. Open **Game Clip Master** from Start or the desktop. Choose **Check this PC** and wait for the MP4 result. Select **Capture → Try demo**, trim and **Export MP4** before recording a match. Pretrained models and the separate Studio application are optional.
 4. Close private windows. Under **Settings → Recording devices**, select a monitor (starting at zero) and click **Test screen capture**. Confirm to capture for two seconds without audio. The result shows the encoder, resolution and repeated frames. The temporary clip is deleted. Test on a moving picture. If capture fails or a recording is black, switch between **DXCam** and **Windows Capture**, check the monitor index again and try 720p at 30 fps. For rolling hardware capture see [OBS Replay](obs.md).
+
+## Check hardware on this PC
+
+Use **System → Check this PC** when idle. Allow time for driver checks. Scroll below **Export performance** to review each result. Copy the text locally if needed. Remove private paths before sharing technical details.
+
+| Result | How to interpret it |
+| --- | --- |
+| MP4 passed and CPU (libx264) | The editor can create a basic movie without GPU drivers or model downloads. Use H.264 and CPU first. |
+| NVENC, QSV or AMF passed | That exact encoder produced test frames at 1080p30. Test your intended settings under **Test export speed** and check the encoder named on a real export. A fallback to libx264 is CPU encoding. |
+| OpenVINO CPU, GPU or NPU test passed | That named device compiled a small fixed-shape graph and returned the expected values. Check the actual model's device and fallback report separately. A listed device alone is insufficient. |
+| CUDA unverified | The optional CUDA target check did not pass. This is independent of NVENC and the MP4 path. The default installer omits PyTorch and model weights. |
+
+For the same device tests from a source checkout with the OpenVINO extra, run this in PowerShell.
+
+```powershell
+.\.venv-gcm\Scripts\gcm.exe doctor --require-media --probe-encoders --probe-devices
+```
+
+A zero exit code confirms the required media check. Inspect the per-device results separately. Before relying on live recording, [test the intended screen and audio input](getting-started.md#5-use-your-own-footage) and [verify OBS separately](obs.md). These actions require a local user and permission to record. For accessibility acceptance, use **Tab**, **Shift+Tab**, **F6** and the [editor shortcuts](editor.md#review-and-trim) with your screen reader at your usual Windows scale. Check that you can hear and recover from an invalid trim.
 
 ## Record in the background
 
-Close any earlier build before installing. Launch **Game Clip Master** from Start. Check the version in the lower left of the default sidebar. Version 0.12.0 adds the following controls to Capture.
+Close any earlier build before installing. Launch **Game Clip Master** from Start. Check the version in the lower left of the default sidebar. In version 0.13.0, **Check this PC** and **Resume draft** appear at the top of Capture while idle.
 
 - **Game first** defaults to a maximum width of 1280 pixels at 30 fps for automatic game capture. It lowers the priority of the continuous Windows encoder, limits software H.264 encoding to two threads and reduces visual recognition work. Hardware encoding stays available. Turn this off to use the selected replay quality for game capture too. Full recordings have separate quality settings.
 - **Suggest action clips** looks for sustained movement or a sound burst when audio is enabled. Leave it on if your game has small or short-lived announcements. Turn it off for only the selected game events and manual marks. Adjust sensitivity in **Settings**.
@@ -71,16 +92,25 @@ Reopen PowerShell. Confirm PATH points at the expected installation.
 Get-Command ffmpeg,ffprobe
 ffmpeg -version
 ffprobe -version
-nvidia-smi
 ```
 
 The [WinGet 9.1 manifest](https://github.com/microsoft/winget-pkgs/blob/master/manifests/g/Gyan/FFmpeg/9.1/Gyan.FFmpeg.installer.yaml) identifies the x64 Gyan build and its SHA-256. The Windows CI job checks that hash before unpacking the same archive. Use [FFmpeg 9.1](https://ffmpeg.org/download.html) or 8.1+ as a fallback. The Linux CI job exercises the distribution build as an additional compatibility check.
 
-Check the CUDA version advertised by the **driver** in `nvidia-smi`. The strict RTX check requires at least 13.2, a PyTorch CUDA build reporting 13.2, device capability (12, 0), and a correct synchronized GPU matrix product. [NVIDIA's CUDA 13.2 notes](https://docs.nvidia.com/cuda/archive/13.2.0/cuda-toolkit-release-notes/index.html) describe 580 as the 13.x minor-compatibility floor. A branch number alone is insufficient for this check. Update the signed NVIDIA driver if the advertised API is older. The installer leaves system drivers alone.
+**Optional NVIDIA target.** Check the CUDA version advertised by the **driver** in `nvidia-smi`. The strict RTX check requires at least 13.2, a PyTorch CUDA build reporting 13.2, device capability (12, 0), and a correct synchronized GPU matrix product. [NVIDIA's CUDA 13.2 notes](https://docs.nvidia.com/cuda/archive/13.2.0/cuda-toolkit-release-notes/index.html) describe 580 as the 13.x minor-compatibility floor. A branch number alone is insufficient for this check. Update the signed NVIDIA driver if the advertised API is older. The installer leaves system drivers alone.
 
 ## Provision the engine
 
-From the repository root, use the installer. It defaults to Python 3.12, accepts `-PythonVersion 3.11` or `-PythonVersion 3.13` and reuses an existing engine environment.
+From the repository root, use the installer. It defaults to Python 3.12, accepts `-PythonVersion 3.11` or `-PythonVersion 3.13` and reuses an existing engine environment. First verify both media tools above. Install Python with Tcl/Tk and the `py` launcher. The basic desktop requires no ML models or CUDA installation.
+
+```powershell
+.\tools\Install-GCM.ps1
+$gcm = ".\.venv-gcm\Scripts\gcm.exe"
+& $gcm doctor --require-media
+```
+
+Expect `media_check.passed` to be true and a zero exit code. This check creates, inspects and decodes a temporary silent H.264/AAC MP4. Plain `doctor` prints an inventory. A false `target_ready` concerns the optional accelerator target only. For a managed desktop use **System → Test MP4 export**. A failed media check after the wheels install can be retried with the same doctor command once the tools are available. Reopen PowerShell after a PATH change. Use `.\Game-Clip-Master.cmd` to launch.
+
+For tests add `-Dev`. For the specific RTX 5080 and Intel OpenVINO development setup below, verify driver readiness first. `-Cuda` includes a strict target test and a large download.
 
 ```powershell
 .\tools\Install-GCM.ps1 -Cuda -OpenVINO -Dev

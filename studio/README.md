@@ -1,15 +1,24 @@
-# OpenCLIP Gaming Studio (initial implementation)
+# OpenCLIP Gaming Studio
 
 Independent Windows desktop application for local gaming/media workflows. No Lenovo code, artwork, model weights, signed binaries or private APIs are included. No account, hosted backend, telemetry upload or cloud inference is required by the application. Third-party model software/custom nodes must be reviewed independently; the app is not an outbound network sandbox.
 
-## Install and start (Windows 11)
-1. Install Python 3.12 (including Tcl/Tk), Git and FFmpeg with ffprobe on PATH.
-2. Clone this repository and change into the studio directory.
-3. Run PowerShell: `powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\launch.ps1`.
-4. Subsequent offline starts: double-click start.cmd (does not install dependencies).
-5. For tests: `.\.venv\Scripts\python.exe -m unittest -v`.
+**Looking for Game Clip Master?** Use the [Windows editing guide](../docs/getting-started.md). Studio is a separate application. The film helper files in a Game Clip Master kit do not include the full Studio desktop.
 
-The first dependency installation requires internet access unless you have a local wheelhouse. Media, settings and exports live in %LOCALAPPDATA%\OpenCLIP-Gaming-Studio. The source video is not overwritten.
+## Install and start (Windows 11)
+
+1. Install Python 3.12 (including Tcl/Tk), Git and FFmpeg with ffprobe on PATH.
+2. From the repository root in a complete [source checkout](../docs/getting-started.md#source-checkout), open PowerShell. Close any active Game Clip Master virtual environment. Use a machine that permits the setup script.
+3. Run the commands below. Studio creates its own `studio\.venv`. The first install needs internet unless you have a local wheelhouse.
+
+```powershell
+Set-Location .\studio
+.\launch.ps1
+```
+
+4. For later offline starts, double-click `start.cmd` in the Studio folder. For tests, run `.\.venv\Scripts\python.exe -m unittest -v` there.
+5. Import a completed recording, open **Clip master**, select a valid interval and export. Studio uses `%LOCALAPPDATA%\OpenCLIP-Gaming-Studio` for media, settings and exports. The source stays in place. When a trim contains an empty track, move its start earlier or extend its end.
+
+If Studio reports unreadable settings, changes to the game list are temporary. Close Studio and back up `settings.json` in the data folder. Restore a known good copy or rename the damaged file before relaunching. Check folder permissions if saving still fails.
 
 ## Implemented features
 - Local game library and explicit EXE launch.
@@ -19,7 +28,7 @@ The first dependency installation requires internet access unless you have a loc
 - Post-recording highlight candidates with OpenCV frame difference; optional semantic scoring using a trusted local OpenCLIP checkpoint; non-overlapping intervals and JSON metadata export.
 - Optional automatic analysis and montage export when a recording stops.
 - OBS WebSocket v5 recording start/stop, status, replay buffer start/save/stop and replay import.
-- Manual trimming, chronological montage, conventional style filters and 9:16 export.
+- Manual trimming, montage in the displayed clip order, conventional style filters and 9:16 export.
 - ComfyUI local workflow submission for true video-to-video anime generation, status check.
 - Local Ollama text assistant.
 
@@ -38,7 +47,9 @@ Install OBS Studio, configure game capture and audio, enable Tools > WebSocket S
 Install Ollama, download a local text model, and run its local server on port 11434. Enter the installed model name. No gameplay screen or microphone is automatically sent to it. It is a text assistant, not live coaching.
 
 ## Limitations / parity
-This is an initial implementation, not a verified feature-complete replacement for Legion Space. OEM BIOS, fan curves, power limits, RGB/peripheral controls, driver updates, account/store/community features, native replay buffering (OBS supplies it), game-specific event detection, live screen-aware coaching, full nonlinear timeline editing, model training and automated cinematic multi-shot continuity are not implemented. No privileged Lenovo service is accessed. Capture may fail in exclusive fullscreen, HDR or protected content; use OBS instead. CI is configured to build a base Windows portable artifact (no bundled ML checkpoints or PyTorch; use source install for OpenCLIP). Availability depends on successful GitHub Actions execution. No bundled checkpoints. Windows GPU and ComfyUI execution require local acceptance testing. Unit tests cover pure functions only, not the complete device pipeline.
+Studio uses OBS for replay buffering. Live detection relies on the chosen source, profile, thresholds and model. Training a small event head requires your own labelled dataset. There is no bundled checkpoint or measured gameplay accuracy. Basic timeline operations and per-shot generation cannot guarantee continuity across a film. Firmware and driver management are outside Studio's scope.
+
+The Windows workflow runs automated tests, including real FFmpeg media checks, and builds a base portable app. It tests a synthetic OpenVINO graph on CPU in a separate job. Use a source install for optional ML dependencies. Verify capture, GPU or NPU execution, OBS scene alignment and ComfyUI on the target machine. Exclusive fullscreen, HDR and protected content can limit capture.
 
 ## References
 - https://github.com/mlfoundations/open_clip

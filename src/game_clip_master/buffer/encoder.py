@@ -47,6 +47,28 @@ def flags(name, fps):
     return args
 
 
+def trial(name, width, height, fps):
+    """Try this exact encoder. Do not count a software retry as a hardware pass."""
+    args = flags(name, fps)
+    run(
+        [
+            *FFMPEG,
+            "-f",
+            "lavfi",
+            "-i",
+            f"color=size={width}x{height}:rate={fps}",
+            "-frames:v",
+            "2",
+            *args,
+            "-f",
+            "null",
+            "-",
+        ],
+        20,
+    )
+    return tuple(args)
+
+
 @lru_cache(maxsize=16)
 def negotiate(requested, width, height, fps):
     if requested not in (*NVENC, *H264, "auto"):
@@ -58,24 +80,7 @@ def negotiate(requested, width, height, fps):
             errors.append(f"{name} unavailable")
             continue
         try:
-            args = flags(name, fps)
-            run(
-                [
-                    *FFMPEG,
-                    "-f",
-                    "lavfi",
-                    "-i",
-                    f"color=size={width}x{height}:rate={fps}",
-                    "-frames:v",
-                    "2",
-                    *args,
-                    "-f",
-                    "null",
-                    "-",
-                ],
-                20,
-            )
-            return name, tuple(args)
+            return name, trial(name, width, height, fps)
         except (RuntimeError, subprocess.TimeoutExpired) as exc:
             errors.append(str(exc))
     raise RuntimeError("Encoder probe failed: " + " / ".join(errors))

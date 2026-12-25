@@ -57,6 +57,16 @@ def _worker(pipe, model, device):
         if device == "LIST":
             pipe.send(core.available_devices)
             return
+        if model == "SELF_TEST":
+            # Use the named plugin directly. AUTO or a CPU retry could hide a broken NPU.
+            x = ov.opset13.parameter([1, 3, 16, 16], dtype=np.float32)
+            graph = ov.Model([ov.opset13.relu(x)], [x])
+            compiled = core.compile_model(graph, device)
+            data = np.arange(-384, 384, dtype=np.float32).reshape(1, 3, 16, 16)
+            if not np.array_equal(compiled([data])[0], np.maximum(data, 0)):
+                raise RuntimeError("Unexpected output from the OpenVINO self-test")
+            pipe.send(True)
+            return
         compiled = core.compile_model(model, device)
         pipe.send(True)
         while (image := pipe.recv()) is not None:
@@ -98,6 +108,15 @@ def available_devices():
     worker = Worker("", "LIST")
     try:
         return worker.receive()
+    finally:
+        worker.close()
+
+
+def test_device(device):
+    worker = Worker("SELF_TEST", device)
+    try:
+        if worker.receive(45) is not True:
+            raise RuntimeError("Device did not confirm the OpenVINO self-test")
     finally:
         worker.close()
 

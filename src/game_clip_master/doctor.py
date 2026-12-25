@@ -3,12 +3,15 @@
 import importlib.metadata as metadata
 import platform
 import re
+import subprocess
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from packaging.specifiers import SpecifierSet
 
-from .buffer.encoder import H264, NVENC, encoders, negotiate
+from .buffer.encoder import H264, NVENC, encoders, negotiate, trial
 from .drivers import driver_support, intel_npu_driver
-from .media import run
+from .media import FFMPEG, LOCAL, probe, run
 
 ORT = ("onnxruntime", "onnxruntime-gpu", "onnxruntime-openvino")
 
@@ -88,15 +91,127 @@ def ffmpeg():
     }
 
 
-def encoder_trials():
+def check_media():
+    """Test the model-free desktop path even on machines with no GPU or inputs."""
+    with TemporaryDirectory(prefix="gcm-check-") as tmp:
+        video = Path(tmp) / "media test.mp4"
+        run(
+            [
+                *FFMPEG,
+                "-f",
+                "lavfi",
+                "-i",
+                "color=size=160x90:rate=24:duration=0.25",
+                "-f",
+                "lavfi",
+                "-i",
+                "anullsrc=r=48000:cl=stereo:d=0.25",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                str(video),
+            ],
+            20,
+        )
+        media = probe(video)
+        if (
+            (media.codec, media.width, media.height, media.frames) != ("h264", 160, 90, 6)
+            or not media.audio
+            or abs(media.duration - 0.25) > 0.001
+        ):
+            raise RuntimeError("Unexpected streams or duration in the temporary MP4.")
+        run([*FFMPEG, "-xerror", *LOCAL, "-i", str(video), "-f", "null", "-"], 20)
+
+
+def media_check():
+    try:
+        check_media()
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+        return {
+            "passed": False,
+            "error": str(exc),
+            "action": (
+                "Check that FFmpeg with libx264 and AAC, and ffprobe, are on PATH. "
+                "Check the temporary folder is writable. Restart the app or terminal and retry."
+            ),
+        }
+    return {"passed": True, "detail": "Encoded, inspected and decoded an H.264/AAC MP4."}
+
+
+def encoder_trials(available=None):
+    from .editor.encoding import select_encoder
+
+    # An explicit recheck should pick up driver changes without a restart.
+    negotiate.cache_clear()
+    select_encoder.cache_clear()
+    if available is None:
+        available = encoders()
     result = {}
     for name in (*NVENC, *H264[1:]):
+        if name not in available:
+            result[name] = {"passed": False, "error": "Not included in this FFmpeg build"}
+            continue
         try:
-            selected, _ = negotiate(name, 1920, 1080, 30)
-            result[name] = {"passed": selected == name, "selected": selected}
-        except (OSError, RuntimeError) as exc:
+            trial(name, 1920, 1080, 30)
+            result[name] = {"passed": True, "selected": name}
+        except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
             result[name] = {"passed": False, "error": str(exc)}
+    if result["libx264"]["passed"]:
+        for info in result.values():
+            info.setdefault("selected", "libx264")
     return result
+
+
+def device_trials(devices):
+    from .vision.openvino import test_device
+
+    trials = {}
+    for device in devices if isinstance(devices, list) else ():
+        try:
+            test_device(device)
+            trials[device] = {"passed": True}
+        except (OSError, EOFError, RuntimeError) as exc:
+            trials[device] = {"passed": False, "error": f"{type(exc).__name__}: {exc}"}
+    return trials
+
+
+def pc_check():
+    result = report(True)
+    result["media_check"] = media_check()
+    result["openvino_trials"] = device_trials(result["openvino_devices"])
+    return result
+
+
+def describe_pc(result):
+    media = result["media_check"]
+    trials = result["encoder_trials_1080p30"]
+    ready = [name for name in H264 if trials.get(name, {}).get("passed")]
+    if not media["passed"]:
+        headline = "MP4 check failed. " + media["action"]
+    elif not ready:
+        headline = "Small MP4 passed. No H.264 encoder passed at 1080p30. Try a lower resolution."
+    else:
+        mode = "CPU (libx264)" if ready[0] == "libx264" else ready[0]
+        headline = f"MP4 passed. Auto can use {mode} at 1080p30. Try the demo on Capture."
+    lines = [headline, "", "Video encoders at 1080p30"]
+    for name in (*NVENC, *H264[1:]):
+        info = trials.get(name)
+        status = "not tested" if not info else "passed" if info["passed"] else "unavailable"
+        lines.append(f"{name} · {status}")
+    lines.extend(["", "Optional acceleration"])
+    lines.append("NVIDIA driver · " + (result["nvidia_driver"].get("version") or "not detected"))
+    cuda = result["cuda"].get("matmul") == "passed"
+    lines.append("CUDA matrix test · " + ("passed" if cuda else "unverified"))
+    devices = result["openvino_trials"]
+    for name, info in devices.items():
+        lines.append(f"OpenVINO {name} · " + ("test passed" if info["passed"] else "test failed"))
+    if not any(name.split(".")[0] == "NPU" for name in devices):
+        lines.append("Intel NPU · no device tested")
+    lines.append("Screen, microphone, OBS and model accuracy require separate checks.")
+    return headline, "\n".join(lines)
 
 
 def report(probe_encoders=False):
@@ -114,14 +229,14 @@ def report(probe_encoders=False):
     }
     checks = {"cuda": cuda, "providers": providers, "ffmpeg": ffmpeg}
     if probe_encoders:
-        checks["encoder_trials_1080p30"] = encoder_trials
+        checks["encoder_trials_1080p30"] = lambda: encoder_trials(result["ffmpeg"].get("encoders"))
     if result["openvino"]:
         checks["openvino_devices"] = available_devices
     else:
         result["openvino_devices"] = []
-    for name, probe in checks.items():
+    for name, check in checks.items():
         try:
-            result[name] = probe()
+            result[name] = check()
         except Exception as exc:
             result[name] = {"error": f"{type(exc).__name__}: {exc}"}
     result["target_ready"] = bool(

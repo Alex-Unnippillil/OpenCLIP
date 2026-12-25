@@ -32,8 +32,9 @@ def find_highlights(app, source):
         if preferred in engines
         else next((k for k in engines if k != "activity"), "activity")
     )
-    engine = choice(bar, engines, selected)
+    engine = choice(bar, engines, selected, name="Rank highlights by")
     query = QLineEdit()
+    query.setAccessibleName("Scene description")
     query.setMaxLength(200)
     query.setPlaceholderText("Describe a moment, e.g. a dramatic finish")
     form.addWidget(query)
@@ -53,9 +54,11 @@ def find_highlights(app, source):
     bar = row(form)
     text(bar, "Up to", "sub")
     count = choice(bar, {i: f"{i} cuts" for i in (1, 2, 3, 5, 8, 10, 15, 20, 30)}, 5)
+    count.setAccessibleName("Maximum number of cuts")
     bar.addStretch()
     text(bar, "Each", "sub")
     length = choice(bar, {i: f"{i} seconds" for i in (3, 5, 8, 10, 15, 20, 30, 60)}, 8)
+    length.setAccessibleName("Seconds per highlight")
     text(
         form,
         "Overlapping suggestions are skipped. Results open in recording order as a new edit.",
@@ -96,6 +99,7 @@ def legion_dialog(app, path):
     )
     bar = row(form)
     folder = QLineEdit(str(Path(path).parent))
+    folder.setAccessibleName("Folder containing recordings")
     folder.setReadOnly(True)
     bar.addWidget(folder, 1)
 
@@ -110,9 +114,11 @@ def legion_dialog(app, path):
     bar = row(form)
     text(bar, "Timestamps", "sub")
     unit = choice(bar, {None: "Select units", "ms": "Milliseconds", "s": "Seconds"}, None)
+    unit.setAccessibleName("Event timestamp units")
     bar.addStretch()
     text(bar, "Length", "sub")
     length = choice(bar, {i: f"{i} s" for i in (3, 5, 8, 10, 15, 20, 30, 60)}, 10)
+    length.setAccessibleName("Seconds per event")
     text(
         form,
         "Times start at the beginning of each file. Check the highlighted frame before exporting. Nearby events may repeat footage.",

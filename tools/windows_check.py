@@ -135,9 +135,10 @@ def exercise(app, window, folder, startup):
     if not tools.isVisible():
         raise RuntimeError("Cut tools did not open")
     tools.close()
-    lib.timeline.trim(0, 0.25, 1.75)
+    # Use the visible inputs and export directly, as a first-time user might.
+    lib.fields[0].setValue(0.25)
+    lib.fields[1].setValue(1.75)
     lib.timeline.plan["encode_on"] = "cpu"
-    lib.rebuild(0)
     output = folder / "test export.mp4"
     lib.export(str(output))
     deadline = time.monotonic() + 70

@@ -98,7 +98,7 @@ class Store:
           ORDER BY s.started_utc DESC, e.id DESC""",
             (int(archived),),
         )
-        entries = [
+        entries = (
             dict(
                 session=sid,
                 started=date,
@@ -115,7 +115,7 @@ class Store:
                 edl=self.root / "sessions" / sid / "highlights.edl.json",
             )
             for sid, date, source, label, path, start, end, event, moment, latest in rows
-        ]
+        )
 
         # Several live triggers can share one replay. Imported cuts from
         # the same long recording are still individually addressable.
@@ -164,6 +164,25 @@ class Store:
         )
         self.db.commit()
         return cursor.lastrowid
+
+    def import_clips(self, clips):
+        """Already-complete offline cuts can share one transaction. Live marks cannot."""
+        with self.db:
+            self.db.executemany(
+                "INSERT INTO events(session_id,time,label,score,start,end,path) VALUES(?,?,?,?,?,?,?)",
+                (
+                    (
+                        self.session,
+                        c["moment"],
+                        c["label"],
+                        c.get("score"),
+                        c["start"],
+                        c["end"],
+                        c["source"],
+                    )
+                    for c in clips
+                ),
+            )
 
     def attach(self, key, start, end, path):
         self.db.execute(

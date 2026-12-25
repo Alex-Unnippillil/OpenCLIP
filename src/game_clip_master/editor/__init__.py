@@ -2,6 +2,7 @@
 
 import json
 import math
+from contextlib import suppress
 from functools import cache
 from importlib.resources import files
 
@@ -27,9 +28,11 @@ def validate(edl):
         validate_mix(edl["mix"])
     for index, clip in enumerate(edl["clips"]):
         start, end = clip["start"], clip["end"]
-        if not (math.isfinite(start) and math.isfinite(end) and start < end):
+        if not (0 <= start < end <= (2**63 - 1) / 1e6):
             raise ValueError(f"Invalid time range for clip {index}")
-        if not all(math.isfinite(clip.get(k, 0)) for k in ("moment", "score")):
+        if not 0 <= clip.get("moment", 0) <= (2**63 - 1) / 1e6 or not math.isfinite(
+            clip.get("score", 0)
+        ):
             raise ValueError("Event times and scores must be finite")
         previous = 0
         for line in clip.get("captions", []):
@@ -42,10 +45,20 @@ def validate(edl):
 
 
 def load(path):
-    return validate(json.loads(local_path(path).read_text(encoding="utf-8-sig")))
+    try:
+        return validate(json.loads(local_path(path).read_text(encoding="utf-8-sig")))
+    except (RecursionError, OverflowError) as exc:
+        raise ValueError("This edit list contains unsupported nesting or numbers.") from exc
 
 
 def save(path, edl):
     payload = json.dumps(validate(edl), indent=2, allow_nan=False)
-    with local_path(path).open("x", encoding="utf-8") as out:
-        out.write(payload)
+    target = local_path(path)
+    out = target.open("x", encoding="utf-8")
+    try:
+        with out:
+            out.write(payload)
+    except BaseException:
+        with suppress(OSError):
+            target.unlink(missing_ok=True)
+        raise

@@ -99,6 +99,42 @@ def test_bad_events_leave_no_partial_session(sample, tmp_path, value):
     assert not (tmp_path / "sessions").exists()
 
 
+def test_repeated_sources_are_probed_once_and_final_cancellation_is_respected(
+    tmp_path, sample, monkeypatch
+):
+    video = sample()
+    path = metadata(tmp_path)
+    data = json.loads(path.read_text(encoding="utf-8-sig"))
+    data["small_videos"]["videos"] *= 3
+    path.write_text(json.dumps(data), encoding="utf-8")
+    calls = []
+
+    def inspect(source):
+        calls.append(source)
+        return probe(source)
+
+    monkeypatch.setattr(moments, "probe", inspect)
+    controls = Controls(lambda *_: controls.stop.set() if len(ticks) == 2 else ticks.append(1))
+    ticks = []
+    with pytest.raises(InterruptedError):
+        moments.import_events(path, tmp_path, tmp_path, unit="ms", controls=controls)
+    assert calls == [video.resolve()]
+    assert not (tmp_path / "sessions").exists()
+
+
+def test_batch_import_commits_once_and_rolls_back_bad_rows(tmp_path):
+    with Store(tmp_path) as store:
+        store.start("Bulk import")
+        queries = []
+        store.db.set_trace_callback(queries.append)
+        clip = dict(moment=0.5, label="Goal", start=0, end=1, source="test.mp4")
+        store.import_clips([clip] * 100)
+        assert queries.count("COMMIT") == 1
+        with pytest.raises(KeyError):
+            store.import_clips([clip, {}])
+        assert len(store.details(store.session)["events"]) == 100
+
+
 def test_rank_activity_and_cancel(tmp_path, sample):
     source = sample(audio=False)
     result = moments.highlights(source, tmp_path, count=3, seconds=1)

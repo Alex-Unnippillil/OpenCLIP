@@ -8,7 +8,7 @@ from pathlib import Path
 from queue import Empty, SimpleQueue
 from time import perf_counter
 
-from PySide6.QtCore import QEvent, QSize, QTimer
+from PySide6.QtCore import QEvent, QSize, Qt, QTimer
 from PySide6.QtGui import QFont, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QBoxLayout,
@@ -78,7 +78,7 @@ def clock(seconds):
 
 
 class Window(QMainWindow):
-    version = "0.12.0"
+    version = "0.13.0"
 
     def __init__(self, home, *, safe=False):
         super().__init__()
@@ -164,6 +164,8 @@ class Window(QMainWindow):
         self.customize_button.setToolTip("Change appearance, layout, timeline and playback")
         self.locked.append(self.customize_button)
         self.import_button = button(top, " Import video", self.import_file, "", "import")
+        self.import_button.setShortcut(QKeySequence("Ctrl+I"))
+        self.import_button.setToolTip("Import a local recording or game events (Ctrl+I)")
         self.locked.append(self.import_button)
         self.stack = QStackedWidget()
         right.addWidget(self.stack, 1)
@@ -171,6 +173,13 @@ class Window(QMainWindow):
         footer = row(right)
         glyph(footer, "dot", size=16)
         self.status = text(footer, self.pref.warning or "Ready to capture", "sub", True)
+        self.status.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByKeyboard
+            | Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        self.status.setAccessibleDescription("Latest task status. Use Ctrl+C to copy.")
+        self.status_shortcut = QShortcut(QKeySequence("F6"), self)
+        self.status_shortcut.activated.connect(self.status.setFocus)
         footer.setStretchFactor(self.status, 1)
         self.play_export = button(
             footer,
@@ -304,6 +313,7 @@ class Window(QMainWindow):
         self.quality_label.setText(
             "Replay quality" if self.values["auto_light"] else "Auto + replay"
         )
+        self.quality_combo.setAccessibleName(self.quality_label.text())
         self.game_target.setToolTip(", ".join(games))
         if not self.busy:
             self.state.setText("READY")
@@ -340,7 +350,15 @@ class Window(QMainWindow):
         if key == "quality":
             self.quality_label = title
         bar.addStretch()
-        combo = choice(bar, choices, self.values[key], lambda value: self.update_pref(key, value))
+        name = {"quality": "Replay quality", "manual_quality": "Manual recording quality"}.get(
+            key, label
+        )
+        combo = choice(
+            bar, choices, self.values[key], lambda value: self.update_pref(key, value), name=name
+        )
+        title.setBuddy(combo)
+        if key == "quality":
+            self.quality_combo = combo
         combo.setFixedWidth(166)
         self.locked.append(combo)
         return combo
@@ -357,6 +375,14 @@ class Window(QMainWindow):
         self.elapsed = text(bar, "00:00:00", "timecode")
         self.elapsed.hide()
         bar.addStretch()
+        self.pc_button = button(bar, "Check this PC", self.check_pc, "compact", "System")
+        self.resume_button = button(bar, "Resume draft", self.library.resume, "compact")
+        self.resume_button.setToolTip("Open the most recent usable autosave from this library")
+        self.locked.append(self.resume_button)
+        self.pc_button.setToolTip(
+            "Test MP4, encoders and available OpenVINO devices without recording"
+        )
+        self.locked.append(self.pc_button)
         self.stash_button = button(bar, "Run in background", self.tray.stash, "compact", "tray")
         self.stash_button.hide()
         self.capture_title = text(left, "Capture highlights", "hero")
@@ -553,14 +579,17 @@ class Window(QMainWindow):
             top.addStretch()
             path = text(top, "", "small")
             path.setMaximumWidth(245)
-            button(top, "Customize", lambda k=key: self.edit_game(k), "ghost", "Editor")
+            button(
+                top, "Customize", lambda k=key: self.edit_game(k), "ghost", "Editor"
+            ).setAccessibleName(f"Customize {game.name}")
             bar = row(card, 18)
             bar.addSpacing(22)
             events = {label: check(bar, label, label in settings["events"]) for label in game.cues}
             bar.addStretch()
             self.game_rows[key] = (enabled, events, path)
             enabled.toggled.connect(lambda _checked, k=key: self.store_game(k))
-            for event in events.values():
+            for label, event in events.items():
+                event.setAccessibleName(f"{label} in {game.name}")
                 event.toggled.connect(lambda _checked, k=key: self.store_game(k))
             self.restore_game(key)
             if key in ("cs2", "dota"):
@@ -663,6 +692,7 @@ class Window(QMainWindow):
         )
         bar = row(form)
         path = QLineEdit(item["path"])
+        path.setAccessibleName("Game executable")
         path.setPlaceholderText(GAMES[key].exe or "Select a game executable")
         bar.addWidget(path)
 
@@ -684,6 +714,7 @@ class Window(QMainWindow):
             )
             bar = row(form)
             root = QLineEdit(self.values["league_root"])
+            root.setAccessibleName("League score certificate")
             root.setReadOnly(True)
             root.setPlaceholderText("Off  ·  Visual detection only")
             bar.addWidget(root, 1)
@@ -707,13 +738,16 @@ class Window(QMainWindow):
             bar = row(form)
             text(bar, label).setMinimumWidth(100)
             fields[label] = QLineEdit(cues)
+            fields[label].setAccessibleName(f"Text cues for {label}")
             bar.addWidget(fields[label])
         bar = row(form, 5)
         text(bar, "OCR area")
-        zone = choice(bar, list(ZONES), item["zone"])
+        zone = choice(bar, list(ZONES), item["zone"], name="HUD detection area")
         confirm = check(bar, "Confirm twice", item["confirm"])
         text(bar, "Cooldown (s)")
-        cooldown = choice(bar, list(map(str, COOLDOWNS)), str(item["cooldown"]))
+        cooldown = choice(
+            bar, list(map(str, COOLDOWNS)), str(item["cooldown"]), name="Cooldown in seconds"
+        )
         error = text(form, "", "watch", True)
 
         def save():
@@ -893,6 +927,7 @@ class Window(QMainWindow):
             },
             self.values["input_id"],
             lambda v: self.update_pref("input_id", v),
+            name="Recording audio input",
         )
         self.devices.setMinimumWidth(240)
         button(bar, "Find inputs", self.list_devices)
@@ -974,6 +1009,21 @@ class Window(QMainWindow):
         text(top, "Local checks", "headline")
         top.addStretch()
         button(top, "Diagnostics   Ctrl+Shift+D", self.debug, "compact", "System")
+        checks = row(card)
+        button(checks, "Check this PC", self.check_pc, "compact")
+        self.media_button = button(checks, "Test MP4 export", self.test_media, "compact")
+        checks.addStretch()
+        self.media_result = text(
+            card,
+            "Check this PC tests video encoders, MP4 and available OpenVINO devices. "
+            "For a quick test, choose Test MP4 export. Neither test records or downloads.",
+            "sub",
+            True,
+        )
+        self.media_result.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByKeyboard
+            | Qt.TextInteractionFlag.TextSelectableByMouse
+        )
         text(
             card,
             "Inspect task timings, capture warnings and preview performance. Enable the live bar in Customize.",
@@ -981,20 +1031,7 @@ class Window(QMainWindow):
             True,
         )
         bar = row(card)
-        for title, args in [
-            ("Check hardware", ["doctor", "--probe-encoders"]),
-            ("Verify models", ["models", "--verify"]),
-        ]:
-
-            def run(args=args):
-                opts = cli.parser().parse_args([*args, "--home", str(self.pref.home)])
-                self.run(
-                    "Checking",
-                    lambda: cli.execute(opts),
-                    lambda d: self.log.setPlainText(json.dumps(d, indent=2)),
-                )
-
-            button(bar, title, run)
+        button(bar, "Verify models", self.verify_models)
         button(bar, "Advanced tools", self.advanced)
         bar.addStretch()
         card = panel(layout, pad=15, gap=9)
@@ -1012,12 +1049,55 @@ class Window(QMainWindow):
         self.locked.extend((self.speed_quality, self.speed_button))
         bar.addStretch()
         self.log = QPlainTextEdit()
+        self.log.setAccessibleName("Local check results and error details")
         self.log.setReadOnly(True)
         self.log.setMinimumHeight(345)
         self.log.setPlaceholderText(
             "Hardware and model reports appear here. Advanced tools open the classic interface for OpenVINO, DXCam, motion and audio scoring."
         )
         card.addWidget(self.log)
+
+    def verify_models(self):
+        opts = cli.parser().parse_args(["models", "--verify", "--home", str(self.pref.home)])
+        self.run(
+            "Checking",
+            lambda: cli.execute(opts),
+            lambda d: self.log.setPlainText(json.dumps(d, indent=2)),
+        )
+
+    def check_pc(self):
+        from ..doctor import describe_pc, pc_check
+
+        self.show_page("System")
+        self.media_result.setText("Checking local video and acceleration. This can take a minute.")
+        self.log.clear()
+
+        def done(result):
+            headline, summary = describe_pc(result)
+            self.log.setPlainText(
+                summary + "\n\nTechnical details\n" + json.dumps(result, indent=2)
+            )
+            self.media_result.setText(headline + " Full results are below Export performance.")
+            self.status.setText(headline)
+            if self.stack.currentWidget() is self.views["System"]:
+                self.media_result.setFocus()
+
+        self.run("Checking", pc_check, done)
+
+    def test_media(self):
+        from ..doctor import media_check
+
+        def done(result):
+            if result["passed"]:
+                message = "MP4 check passed. " + result["detail"]
+            else:
+                message = "MP4 check failed. " + result["action"]
+            self.media_result.setText(message)
+            self.status.setText(message)
+            self.log.setPlainText(message + ("\n" + result["error"] if "error" in result else ""))
+            self.media_result.setFocus()
+
+        self.run("Checking", media_check, done)
 
     def measure_speed(self):
         from ..benchmark import benchmark, describe
@@ -1050,13 +1130,14 @@ class Window(QMainWindow):
         path = QFileDialog.getExistingDirectory(
             self, "Choose library folder", self.values["folder"]
         )
-        if path:
+        if path and self.library.preserve_edit():
             try:
                 with Store(path):
                     pass
                 if self.update_pref("folder", path):
+                    self.library.switch_folder()
                     self.status.setText(
-                        "Library switched. Existing files remain in the previous folder."
+                        "Library switched. New drafts save here. Existing recordings stay in place."
                     )
             except Exception as exc:
                 self.status.setText(str(exc))
@@ -1067,10 +1148,10 @@ class Window(QMainWindow):
         folder = self.values["folder"]
 
         def loaded(result):
-            self.ready(result)
-            self.status.setText(
-                "Demo ready. Play the sequence, try AI director or export your own cut."
-            )
+            if self.ready(result):
+                self.status.setText(
+                    "Demo ready. Play the sequence, try AI director or export your own cut."
+                )
 
         self.run("Demo", lambda: create_sample(folder, self.controls), loaded)
 
@@ -1104,8 +1185,10 @@ class Window(QMainWindow):
                 **{k: g.name for k, g in GAMES.items()},
             },
             "full",
+            name="Import mode",
         )
         marks = QLineEdit()
+        marks.setAccessibleName("Optional marks in seconds, separated by commas")
         marks.setPlaceholderText("Optional marks in seconds, e.g. 15, 56.5")
         marks.setEnabled(False)
         mode.currentIndexChanged.connect(
@@ -1177,7 +1260,7 @@ class Window(QMainWindow):
                 # Never decode thumbnails or foreground the editor during a game.
                 self.pending_review = result
                 self.status.setText("Saved locally. Restore the window to review.")
-                return
+                return False
             count = result["events"]
             prefix = f"{count} clip{'s' if count != 1 else ''} ready for review"
             if "index_hits" in result:
@@ -1186,13 +1269,16 @@ class Window(QMainWindow):
                 )
                 if result.get("index_bypassed"):
                     prefix += " · cache skipped"
+            if not self.library.load(result["edl"]):
+                return False
             self.status.setText(prefix)
-            if self.library.load(result["edl"]) and "suggestions" in result:
+            if "suggestions" in result:
                 self.apply_moments(result)
-        else:
-            self.status.setText(
-                "No matching event. Try a manual mark, different text cues or the full recording."
-            )
+            return True
+        self.status.setText(
+            "No matching event. Try a manual mark, different text cues or the full recording."
+        )
+        return False
 
     def confirm(self, message):
         if self.values["minimize_capture"]:
@@ -1259,8 +1345,7 @@ class Window(QMainWindow):
 
             def review(result):
                 if result:
-                    self.ready(result)
-                    if result.get("review_error"):
+                    if self.ready(result) and result.get("review_error"):
                         self.status.setText(
                             "Opened latest session. Earlier plays are in Clip library."
                         )
@@ -1309,8 +1394,10 @@ class Window(QMainWindow):
                 "openclip": "Also match a scene · local OpenCLIP",
             },
             "manual",
+            name="Replay trigger",
         )
         prompt = QLineEdit()
+        prompt.setAccessibleName("Optional scene description")
         prompt.setMaxLength(180)
         prompt.setPlaceholderText("Optional scene, e.g. a victory screen")
         form.addWidget(prompt)
@@ -1397,6 +1484,8 @@ class Window(QMainWindow):
         if self.task is not None:
             self.status.setText("Finish the current task first.")
             return
+        if name in {"Demo", "Import", "Search", "Film"} and not self.library.preserve_edit():
+            return
         self.library.transport.pause()
         self.play_export.hide()
         self.locate_export.hide()
@@ -1415,6 +1504,8 @@ class Window(QMainWindow):
     def set_busy(self):
         for widget in self.locked:
             widget.setDisabled(bool(self.busy))
+        self.pc_button.setVisible(not self.busy)
+        self.resume_button.setVisible(not self.busy)
         for name in ("Game events", "Settings", "Editor", "System"):
             self.nav[name].setDisabled(bool(self.busy))
             self.views[name].setDisabled(bool(self.busy))
@@ -1669,6 +1760,18 @@ class Window(QMainWindow):
             self.status.setText("Finalizing. Close again when the job finishes.")
             event.ignore()
             return
+        if not self.library.preserve_edit():
+            response = QMessageBox.question(
+                self,
+                "Unsaved edit",
+                "The latest changes could not be saved. Close and discard those changes? "
+                "Choose No to return to the editor and use Save a copy in a writable folder.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if response != QMessageBox.StandardButton.Yes:
+                event.ignore()
+                return
         self.tray.hide()
         self.obs.close()
         self.library.close()

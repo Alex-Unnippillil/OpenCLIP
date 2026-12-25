@@ -70,7 +70,7 @@ jobs:
         env:
           QT_QPA_PLATFORM: windows
         run: .\.venv-gcm\Scripts\python.exe -m pytest -q tests/test_native.py tests/test_background.py -k desktop
-      - run: .\.venv-gcm\Scripts\gcm.exe doctor --probe-encoders
+      - run: .\.venv-gcm\Scripts\gcm.exe doctor --require-media --probe-encoders --probe-devices
       - name: Exercise diagnostics without installed Lenovo software
         shell: powershell
         run: .\tests\windows-smoke.ps1
@@ -86,7 +86,7 @@ jobs:
           try {
               .\tools\Install-Offline.ps1 -Python (Get-Command python).Source
               $gcm = '.\.venv-gcm\Scripts\gcm.exe'
-              & $gcm doctor
+              & $gcm doctor --require-media --probe-devices
               if ($LASTEXITCODE) { throw 'Installed doctor failed' }
               ffmpeg -v error -f lavfi -i 'testsrc2=size=160x90:rate=24:duration=3' -c:v libx264 test.mp4
               if ($LASTEXITCODE) { throw 'Test source generation failed' }
@@ -113,11 +113,11 @@ jobs:
           compression-level: 0
           if-no-files-found: error
       - name: Build and launch the Windows installer
-        if: github.repository == 'Alex-Unnippillil/OpenCLIP' && github.event_name == 'push'
+        if: github.repository == 'Alex-Unnippillil/OpenCLIP' && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
         shell: pwsh
         run: .\tools\Build-Windows.ps1 -Kit "$env:RUNNER_TEMP\GCM-offline" -Destination "$env:RUNNER_TEMP\WindowsSetup"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.repository == 'Alex-Unnippillil/OpenCLIP' && github.event_name == 'push'
+        if: github.repository == 'Alex-Unnippillil/OpenCLIP' && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
         with:
           name: OpenCLIP-Windows-Setup
           path: ${{ runner.temp }}/WindowsSetup/
@@ -143,5 +143,5 @@ jobs:
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
           gh release create "windows-${GITHUB_SHA:0:12}" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "Game Clip Master for Windows x64 · ${GITHUB_SHA:0:12}" --latest \
-            --notes "Download OpenCLIP-Setup-x64.exe below. Includes Python and the desktop. Setup needs internet if FFmpeg is missing. The installer is unsigned. Use only on systems where unsigned apps are permitted. The SHA-256 file is provided for integrity checking." \
+            --notes "Download OpenCLIP-Setup-x64.exe and its matching checksum. This unsigned installer includes Python and the desktop. Setup needs internet for missing or incompatible media tools. Follow your device policy. [Installation and first edit](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/docs/getting-started.md) · [Device checks](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/docs/windows.md#check-hardware-on-this-pc). Automated checks use synthetic media. Physical GPU, NPU, microphone, screen reader, game capture and OBS behaviour remain device dependent." \
             OpenCLIP-Setup-x64.exe OpenCLIP-Setup-x64.exe.sha256

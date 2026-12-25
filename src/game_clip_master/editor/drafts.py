@@ -36,7 +36,7 @@ def edge(media, at, before):
             [
                 *base,
                 "-select_streams",
-                "v:0",
+                "V:0",
                 "-read_intervals",
                 f"{left + zero:.6f}%{right + zero + 0.001:.6f}",
                 "-show_packets",
@@ -76,7 +76,7 @@ def stack(clip, corner, width, height, share):
     top = 2 * round(1280 * share / 200)
     bottom = 1280 - top
     return (
-        f"[0:v:0]setpts=PTS-STARTPTS,split=2[face][game];"
+        f"[0:V:0]setpts=PTS-STARTPTS,split=2[face][game];"
         f"[face]crop=trunc(iw*{width}/200)*2:trunc(ih*{height}/200)*2:{x}:{y},"
         f"scale=720:{top}:force_original_aspect_ratio=increase,crop=720:{top},setsar=1[cam];"
         f"[game]scale=720:{bottom}:force_original_aspect_ratio=increase,"
@@ -275,13 +275,15 @@ def export(
                     f"{b - a:.6f}",
                     "-map_metadata",
                     "-1",
+                    "-map_metadata:s",
+                    "-1",
                     "-map_chapters",
                     "-1",
                 ]
                 if mode == "copy":
                     args += [
                         "-map",
-                        "0:v:0",
+                        "0:V:0",
                         "-map",
                         "0:a?",
                         "-c:v",
@@ -305,7 +307,7 @@ def export(
                         size = (640, 360)
                         args += [
                             "-map",
-                            "0:v:0",
+                            "0:V:0",
                             "-vf",
                             "scale=640:360:force_original_aspect_ratio=decrease,pad=640:360:(ow-iw)/2:(oh-ih)/2,setsar=1",
                             "-g",

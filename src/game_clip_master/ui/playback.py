@@ -51,6 +51,10 @@ class Scrubber(QSlider):
                 p.fillRect(self.point(self.marker) - 1, 3, 3, 18, QColor("#ffbf74"))
             p.setBrush(QColor("#f3fffc"))
             p.drawEllipse(x - 6, 6, 12, 12)
+            if self.hasFocus():
+                p.setPen(QColor("#ffcd76"))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawRoundedRect(self.rect().adjusted(0, 0, -1, -1), 4, 4)
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
@@ -112,7 +116,7 @@ class Transport:
         self.scrub.sliderPressed.connect(self.pause)
         bar = row(layout, 5)
         self.play = button(bar, "Play", self.toggle, "compact", "play")
-        self.play.setToolTip("Play from here through the sequence (Space)")
+        self.play.setToolTip("Play from here through the sequence (K)")
         self.sound = button(bar, "Mute", self.mute, "compact")
         self.time = text(bar, "00:00.000", "strong")
         bar.addStretch()
@@ -218,6 +222,8 @@ class Transport:
             return
         if self.playing:
             self.pause()
+            return
+        if not self.editor.trim():
             return
         try:
             path = local_path(local_path(c["source"]).resolve(strict=True))

@@ -1,9 +1,11 @@
 # Editing and AI workflows
 
+For setup and a complete example, follow the [Windows walkthrough](getting-started.md). These controls apply to Game Clip Master 0.13.0.
+
 ## Try the editor in one minute
 
 1. Open Game Clip Master and select **Capture → Try demo**. The app creates a 12-second flight scene with sound and three marked cuts. This uses the local renderer and leaves your screen and microphone alone.
-2. Press **Space** to play. Select **Solar crossing**, then **Event**. The playhead jumps to six seconds. Press **S** to split the shot, then **Ctrl+Z** to restore it.
+2. Press **K** to play or pause. Select **Solar crossing**, then **Event**. The playhead jumps to six seconds. Press **S** to split the shot, then **Ctrl+Z** to restore it.
 3. Choose **AI director → Use cuts** for a nine-second sequence. You can undo this change. Select a style and pause to check the framing.
 4. Set **Frame** to **9:16** for a vertical center crop or **16:9** to fit the landscape frame. Choose **Preview** to check the entire sequence, then **Export MP4**. Choose a new name. Select **Play export** or **Show folder** when it finishes.
 
@@ -47,29 +49,37 @@ Choose **Customize** beside **Import video**. Pick a theme, accent, text size, s
 
 | Control | What happens |
 | --- | --- |
+| Alt+1 through Alt+6 | Open Capture, Game events, Clip library, Editor, Settings or System in that order. |
+| Tab and Shift+Tab | Move focus forward or backward. **Space** activates the focused button or checkbox. |
+| F6 | Focus the latest status. Select the text and copy with Ctrl+C. |
+| Ctrl+I | Import a local file. |
+| Ctrl+O and Ctrl+E | Open an edit list or export a new MP4 from Editor. |
 | Ctrl+P | Render a temporary preview with your framing, style, captions and audio. **Edit here** takes you back to the corresponding source frame. |
-| Space | Start or pause playback from the current position. Playback continues through later cuts. |
+| K | Play or pause in Editor or Sequence preview. **Space** also works on the cut list, timeline or scrubber. |
 | Seek bar | Scrub within the selected cut. The gold mark identifies its event where available. |
 | Timeline | Click a cut to seek. Gold ticks mark events. The toolbar button shows or hides this panel. **Customize → Timeline → Auto** hides it below 730 px window height. |
 | Drag either end | Adjust In or Out. The readout shows the new source times and length. Release commits one edit. Press Esc during the drag to cancel. |
-| Drag the middle | Drop a cut onto another slot to reorder it. Use Up and Down for keyboard access. |
-| + and − or Ctrl+wheel | Zoom up to 64× to expose handles on narrow cuts. Use the slider to pan. Fit restores the whole sequence. |
+| Drag the middle | Drop a cut onto another slot to reorder it. Use **Ctrl+Up** or **Ctrl+Down** to reorder the selected cut. |
+| Focused timeline | Use Left and Right to step, Up and Down to select a cut, Home and End to seek within that cut. |
+| + and − buttons or Ctrl+wheel | Zoom up to 64× to expose handles on narrow cuts. Use the slider to pan. Fit restores the whole sequence. |
 | Ctrl+Shift+D | View a local report of recent tasks and preview performance. |
 | Ctrl+Left or Ctrl+Right | Move the playhead by approximately one output frame. |
 | I and O | Copy the playhead time to In or Out. Choose **Apply** to commit both fields. Times are seconds in the source file. |
 | S | Split at the playhead. Leave at least one output frame on either side. |
 | Ctrl+Z and Ctrl+Y | Undo and redo up to 50 sequence changes. |
-| Ctrl+Shift+S | Save the current edit list under a new name. |
+| Ctrl+S or Ctrl+Shift+S | Save the current edit list under a new name. |
 | Mute | Silence playback only. The exported audio stays intact. |
 | Stop during export | Cancel encoding and discard unfinished parts. |
 
 Each drag shifts a boundary by a whole number of output frames by default. Turn off **Trim in frame increments** to drag freely. Use the numeric **In** and **Out** fields when a handle is offscreen, or to extend an outer edge. Adjusting a boundary moves later cuts to keep the sequence continuous. Check music and voiceover timing after changing clip lengths. **Drafts** keeps your edit, and **Save a copy** lets you name a version before trying another arrangement.
 
-**Preview** builds a temporary H.264 copy at a 360-pixel short edge and the chosen frame rate, with the same edit decisions and audio filters as export. It uses local storage, can be stopped, and closes without adding a file to your library. Scrub or press Space in the preview to check timing. The final resolution and codec still come from your export settings.
+**Preview** builds a temporary H.264 copy at a 360-pixel short edge and the chosen frame rate, with the same edit decisions and audio filters as export. It uses local storage, can be stopped, and closes without adding a file to your library. Scrub or press **K** in the preview to check timing. The final resolution and codec still come from your export settings.
 
 Normal playback shows the source. Paused previews include framing and the selected grade. Playback seeks depend on the decoder and can briefly pause when changing sources. Check the exported MP4 for final timing, audio and color. Export uses AAC where audio exists, with silent padding for cuts without audio in a mixed sequence.
 
-**Drafts** lists the ten most recent local autosaves and opens the full drafts folder. Applied changes and output settings save after a short delay and when changing projects or closing the app. Each newly opened edit gets a separate draft on modification. Pending In and Out fields require **Apply**. Use **Save a copy** to keep a named edit. Undo history lasts for the open session. Keep all referenced recordings in place.
+**Capture → Resume draft** reopens the newest usable local draft. **Editor → Drafts** lists up to ten and opens the full drafts folder. Restore missing recordings to their original paths if a draft is skipped. Applied changes and output settings save after a short delay and when changing projects or closing the app. Each newly opened edit gets a separate draft on modification. Use **Apply** for immediate feedback. Changing cuts, playback, saving, preview, export and normal close also commit valid pending In and Out values. Invalid points keep the current cut open. Press **Esc** in a time field to reset both points before committing. Use **Save a copy** to keep a named edit. Undo history lasts for the open session. Keep all referenced recordings in place.
+
+If autosave fails, the editor retains your applied changes and retries before switching projects or closing. A failed retry blocks a project change. On close, keep the editor open unless you choose to discard unsaved changes. Free space or restore folder access, then use **Save a copy** to write a new JSON file in a writable location. Confirm the copy before closing.
 
 ## Captions
 

@@ -24,13 +24,24 @@ def init():
 
 def load_settings():
     init()
-    return json.loads(CONFIG.read_text(encoding="utf-8")) if CONFIG.exists() else {}
+    if not CONFIG.exists():
+        return {}
+    data = json.loads(CONFIG.read_text(encoding="utf-8-sig"))
+    if not isinstance(data, dict) or not isinstance(data.get("games", []), list):
+        raise ValueError("Expected a settings object with a game list.")
+    if any(not isinstance(game, str) for game in data.get("games", [])):
+        raise ValueError("Expected a list of game paths.")
+    return data
 
 def save_settings(data):
     init()
-    tmp = CONFIG.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
-    tmp.replace(CONFIG)
+    with tempfile.NamedTemporaryFile(dir=CONFIG.parent, delete=False) as stream:
+        tmp = Path(stream.name)
+    try:
+        tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        tmp.replace(CONFIG)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 def tool(name):
     p = shutil.which(name)
@@ -56,12 +67,20 @@ def unique_output(prefix, suffix=".mp4"):
     return OUTPUT / (prefix + "-" + uuid.uuid4().hex[:12] + suffix)
 
 def duration(path):
-    return float(run([tool("ffprobe"), "-v", "error", "-show_entries",
-                      "format=duration", "-of", "default=nw=1:nk=1",
-                      str(media_path(path))], 30).strip())
+    raw = run([tool("ffprobe"), "-v", "error", "-protocol_whitelist", "file,pipe",
+               "-show_entries", "format=duration", "-of", "default=nw=1:nk=1",
+               str(media_path(path))], 30).strip()
+    try:
+        seconds = float(raw)
+    except ValueError:
+        seconds = 0
+    if not math.isfinite(seconds) or seconds <= 0:
+        raise ValueError("Cannot determine video length. Select a completed recording.")
+    return seconds
 
 def bounds(start, end, total):
-    if not all(math.isfinite(x) for x in (start, end, total)) or start < 0 or end <= start or end > total + .05:
+    if (not all(math.isfinite(x) for x in (start, end, total))
+            or not 0 <= start < total or end <= start or end > total + .05):
         raise ValueError("Invalid clip interval.")
     return start, min(end, total)
 
@@ -73,16 +92,17 @@ class Highlight:
     label: str
 
 def rank_windows(samples, total, count=5, before=5, after=4):
-    if total <= 0 or count < 1 or before < 0 or after <= 0:
+    if (not all(math.isfinite(x) for x in (total, before, after))
+            or total <= 0 or count < 1 or before < 0 or after <= 0):
         raise ValueError("Invalid highlight settings.")
     chosen = []
     for t, score, label in sorted(samples, key=lambda s: s[1], reverse=True):
         if not math.isfinite(t) or not math.isfinite(score) or not 0 <= t < total:
             continue
-        a, b = max(0, t-before), min(total, t+after)
+        a, b = max(0, round(t-before, 3)), min(total, round(t+after, 3))
         if b <= a or any(a < c.end and b > c.start for c in chosen):
             continue
-        chosen.append(Highlight(round(a, 3), round(b, 3), round(float(score), 4), label))
+        chosen.append(Highlight(a, b, round(float(score), 4), label))
         if len(chosen) >= count:
             break
     return sorted(chosen, key=lambda c: c.start)
@@ -191,6 +211,32 @@ STYLES = {"Original": "null", "Cinematic": "eq=contrast=1.13:saturation=1.1",
 def export_clip(source, start, end, style="Original", vertical=False, out=None):
     source = media_path(source)
     start, end = bounds(float(start), float(end), duration(source))
+    return _encode_clip(source, start, end, style, vertical, out)
+
+def _write_video(args, out):
+    """Publish completed videos only. Never overwrite an existing destination."""
+    if out.exists() or out.is_symlink():
+        raise FileExistsError("Choose a new output filename.")
+    with tempfile.TemporaryDirectory(dir=out.parent, prefix=".studio-") as temp:
+        finished = Path(temp) / "finished.mp4"
+        # FFmpeg can return success with just a file header or an audio track
+        # when the requested interval falls after the last video timestamp.
+        try:
+            run([*args, "-abort_on", "empty_output_stream", str(finished)], 3600)
+        except RuntimeError as exc:
+            if "empty output stream" in str(exc).lower():
+                raise ValueError("The trim contains an empty track. Move In earlier or extend Out.") from exc
+            raise
+        if not finished.stat().st_size:
+            raise RuntimeError("FFmpeg produced an empty video.")
+        if os.name == "nt":
+            # On Windows, rename fails if another export claimed the name.
+            finished.rename(out)
+        else:
+            os.link(finished, out)
+    return out
+
+def _encode_clip(source, start, end, style, vertical, out):
     if style not in STYLES:
         raise ValueError("Unknown style.")
     out = Path(out) if out else unique_output("clip")
@@ -200,30 +246,32 @@ def export_clip(source, start, end, style="Original", vertical=False, out=None):
     if vertical:
         vf += ",scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1"
     vf += ",pad=ceil(iw/2)*2:ceil(ih/2)*2"
-    run([tool("ffmpeg"), "-hide_banner", "-loglevel", "error", "-nostdin", "-n",
-         "-ss", str(start), "-i", str(source), "-t", str(end-start),
-         "-map", "0:v:0", "-map", "0:a:0?", "-vf", vf,
+    return _write_video([tool("ffmpeg"), "-hide_banner", "-loglevel", "error", "-nostdin", "-n",
+         "-protocol_whitelist", "file,pipe", "-ss", str(start), "-i", str(source), "-t", str(end-start),
+         "-map", "0:V:0", "-map", "0:a:0?", "-vf", vf,
+         "-map_metadata", "-1", "-map_metadata:s", "-1", "-map_chapters", "-1",
          "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
-         "-c:a", "aac", "-movflags", "+faststart", str(out)], 3600)
-    return out
+         "-c:a", "aac", "-movflags", "+faststart"], out)
 
 def montage(source, highlights, style="Original", vertical=False):
     if not highlights:
         raise ValueError("Analyze or select at least one clip first.")
+    source = media_path(source)
+    total = duration(source)
+    intervals = [bounds(h.start, h.end, total) for h in highlights]
     out = unique_output("montage")
     with tempfile.TemporaryDirectory(prefix="clipstudio-") as tmp:
         folder = Path(tmp)
         lines = []
-        for i, h in enumerate(highlights):
+        for i, (start, end) in enumerate(intervals):
             name = f"segment-{i:04}.mp4"
-            export_clip(source, h.start, h.end, style, vertical, folder / name)
+            _encode_clip(source, start, end, style, vertical, folder / name)
             lines.append("file '" + name + "'")
         playlist = folder / "concat.txt"
         playlist.write_text("\n".join(lines), encoding="utf-8")
-        run([tool("ffmpeg"), "-hide_banner", "-loglevel", "error", "-nostdin", "-n",
+        return _write_video([tool("ffmpeg"), "-hide_banner", "-loglevel", "error", "-nostdin", "-n",
              "-f", "concat", "-safe", "1", "-i", str(playlist), "-c", "copy",
-             "-movflags", "+faststart", str(out)], 3600)
-    return out
+             "-movflags", "+faststart"], out)
 
 class Recorder:
     def __init__(self):

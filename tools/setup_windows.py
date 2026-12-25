@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -37,9 +38,33 @@ def verify(kit):
             raise ValueError(f"Unexpected or damaged file: {wheel.name}")
 
 
+def usable_media_tools():
+    """Ignore partial installs and incompatible builds without changing the user's PATH."""
+    encoder = shutil.which("ffmpeg.exe")
+    probe = shutil.which("ffprobe.exe")
+    if not encoder or not probe:
+        return False
+    options = dict(
+        check=True,
+        timeout=12,
+        capture_output=True,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    try:
+        listing = subprocess.run([encoder, "-hide_banner", "-encoders"], **options).stdout
+        if not all(
+            re.search(rb"(?m)^\s*\S{6}\s+" + name + rb"\s", listing)
+            for name in (b"libx264", b"aac")
+        ):
+            return False
+        return subprocess.run([probe, "-version"], **options).stdout.startswith(b"ffprobe version ")
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def install_ffmpeg(root):
     names = ("ffmpeg.exe", "ffprobe.exe")
-    if all(shutil.which(name) for name in names):
+    if usable_media_tools():
         return
     print("Downloading FFmpeg 9.1 from Gyan and verifying its SHA-256...", flush=True)
     folder = root / "bin"
