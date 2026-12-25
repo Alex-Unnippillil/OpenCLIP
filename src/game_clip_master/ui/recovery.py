@@ -5,7 +5,14 @@ from threading import Event
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
-from PySide6.QtWidgets import QDialog, QFileDialog, QLineEdit, QListWidget, QListWidgetItem
+from PySide6.QtWidgets import (
+    QDialog,
+    QFileDialog,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QSizePolicy,
+)
 
 from ..editor.recovery import RecordingError, drafts_in, match_folder, verify_recordings
 from .imports import VIDEOS
@@ -83,7 +90,9 @@ class DraftBrowser(LocalDialog):
         form.addWidget(self.search)
         self.status = text(form, "Reading local drafts…", "mint", True)
         self.items = file_list(form, "Saved drafts, newest first")
-        self.description = text(form, "Select a draft to see its recordings.", "sub", True)
+        self.description = text(form, "", "sub")
+        # Unbroken recording names must never set the minimum dialog width.
+        self.description.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.location = path_field(form, "Selected draft path")
         bar = row(form)
         bar.addStretch()
@@ -131,8 +140,9 @@ class DraftBrowser(LocalDialog):
             item.setToolTip(str(draft.path))
             self.items.addItem(item)
         count = len(self.matches)
+        total = "1 draft" if len(self.drafts) == 1 else f"{count} of {len(self.drafts)} drafts"
         self.status.setText(
-            f"{count} of {len(self.drafts)} drafts    ·    Newest first    ·    ↑ ↓ to select, Enter to open"
+            f"{total}    ·    Newest first    ·    ↑ ↓ to select, Enter to open"
             if count
             else "No matches. Try a different name."
             if self.drafts
@@ -150,6 +160,8 @@ class DraftBrowser(LocalDialog):
         self.confirm.setEnabled(index >= 0)
         if index < 0:
             self.description.clear()
+            self.description.setAccessibleName("")
+            self.description.setToolTip("")
             self.location.clear()
             self.confirm.setText("Open draft")
             return
@@ -158,8 +170,24 @@ class DraftBrowser(LocalDialog):
         names = ", ".join(draft.names[:3])
         if len(draft.names) > 3:
             names += f" and {len(draft.names) - 3} more"
-        self.description.setText(names[:116] + ("…" if len(names) > 116 else ""))
+        self.description.setToolTip(names)
+        self.description.setAccessibleName(names)
+        self.fit_names()
         self.confirm.setText("Locate recordings" if draft.missing else "Open draft")
+
+    def fit_names(self):
+        label = self.description
+        label.setText(
+            label.fontMetrics().elidedText(
+                label.accessibleName(),
+                Qt.TextElideMode.ElideMiddle,
+                max(0, label.contentsRect().width() - 6),
+            )
+        )
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.fit_names()
 
     def open_current(self):
         index = self.items.currentRow()

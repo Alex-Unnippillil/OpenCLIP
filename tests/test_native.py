@@ -209,7 +209,8 @@ def test_desktop_recovery_dialogs_fit_large_text_and_allow_keyboard_exit(tmp_pat
         library = window.library
         folder = Path(library.folder) / "drafts"
         folder.mkdir(parents=True, exist_ok=True)
-        source = str(tmp_path / ("Practice-" + "x" * 95 + ".mp4"))
+        # Wide glyphs reproduce the oversized Windows label on Linux too.
+        source = str(tmp_path / ("Practice-" + "W" * 95 + ".mp4"))
         save(
             folder / "game.edl.json",
             dict(
@@ -231,6 +232,11 @@ def test_desktop_recovery_dialogs_fit_large_text_and_allow_keyboard_exit(tmp_pat
             for kind in (QListWidget, QLineEdit):
                 assert all(control.accessibleName() for control in dialog.findChildren(kind))
             assert dialog.confirm.isEnabled() == isinstance(dialog, DraftBrowser)
+            if isinstance(dialog, DraftBrowser):
+                label = dialog.description
+                assert label.accessibleName() == label.toolTip() == Path(source).name
+                assert label.text().endswith(".mp4")
+                assert label.fontMetrics().horizontalAdvance(label.text()) <= label.width() + 1
             QTest.keyClick(dialog.items, Qt.Key.Key_Escape)
             assert not dialog.isVisible() and dialog.result() == 0
     finally:
