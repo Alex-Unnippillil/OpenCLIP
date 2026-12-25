@@ -14,7 +14,8 @@ Open **System → Diagnostics** or press **Ctrl+Shift+D** during a task. Click *
 
 | Reading | How to use it |
 | --- | --- |
-| encoder | The actual recording encoder. If Auto chose libx264, use **System → Check this PC** and look at the encoder trials. |
+| encoder | The actual recording encoder. If Auto chose libx264, use **System → Check this PC** and look at the encoder trials. In the [preview build](editor.md#combine-recordings-in-the-preview-build), this field also shows the encoder for previews and exports. Preview uses CPU at reduced size. |
+| fallback_from | In the preview build, this names the hardware encoder that failed during an Auto export. The CPU retry starts at the beginning. Check the final encoder and task status before relying on the file. |
 | repeated_frames | Missed recording slots filled with the previous picture. Lower capture resolution or FPS and compare the same scene. |
 | skipped_samples and stale_samples | A detector was busy or delivered a result too late for the buffer. Switch to motion or save manually. |
 | audio_warnings | Check the input device and listen to the recording for interruptions. |

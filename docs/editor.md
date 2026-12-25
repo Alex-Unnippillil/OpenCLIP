@@ -1,6 +1,6 @@
 # Editing and AI workflows
 
-For setup and a complete example, follow the [Windows walkthrough](getting-started.md). These controls apply to Game Clip Master 0.13.0.
+For setup and a complete example, follow the [Windows walkthrough](getting-started.md). These controls apply to Game Clip Master 0.13.0 except for the marked preview section.
 
 ## Try the editor in one minute
 
@@ -12,6 +12,44 @@ For setup and a complete example, follow the [Windows walkthrough](getting-start
 ![Qt editor displaying the original Skyline example and three cuts](screens/editor.png)
 
 **Import video** opens a recording as a new edit. **Add video** appends a recording to the existing sequence. From **Clip library**, use **More → Append to sequence** to combine cuts from different sessions. Library **Open** plays the full source. **Edit** opens the selected interval.
+
+## Combine recordings in the preview build
+
+This section requires **0.13.1a1**. Check the lower left of the default sidebar before you start. Use the [latest preview installer](getting-started.md#standalone-installer-for-a-preview) or the [Windows kit](getting-started.md#windows-kit) from the same successful run. Earlier builds with this version label may lack the recovery controls. Leave updates off while testing.
+
+1. Open **Editor**. Choose **Try demo** to practice or **Choose videos** to select two local recordings. You can also press **Ctrl+I** or drop the videos into the idle app. Import a Legion JSON separately.
+2. In **Arrange recordings**, select a file. Check its full path below the list if names match. Use **Ctrl+Up** or **Ctrl+Down** to move it. **Delete** removes it from this selection only. Each remaining file becomes one cut.
+3. Choose **Start a new edit** or **Append to the current edit** if a timeline is already open. **Add video** starts in append mode. Choose **Import recordings**. If a file fails inspection, remove it from your selection and retry. Your current sequence stays open.
+4. After appending, **Ctrl+Z** removes the whole group and **Ctrl+Y** restores it. Use **Ctrl+S** for a named copy. Leave originals in place. To open a full imported batch later, choose **Clip library → More → Edit entire session**. **Edit** on an individual card opens just that cut.
+5. Set the frame size and frame rate. Open **H.264 · Auto** beside **Export MP4**, choose the format and select **Test settings**. It writes, inspects and decodes two synthetic video frames in a temporary MP4. The result names the encoder that passed. Changing settings clears the result. A pass does not check source footage, audio or sustained performance.
+6. Choose **Apply settings**. Preview with **Ctrl+P**, then export with **Ctrl+E**. The suggested filename skips existing files. Press **F6** for the status. **Play export** opens the finished MP4. **Show folder** also works if library history could not be updated.
+
+**If the graphics driver stops during export**, Auto can restart the whole sequence once on the CPU with the same codec. Progress returns to the beginning. The finished message names the final encoder. An explicit NVENC, Intel QSV or AMD AMF choice stays on that encoder. To allow a software retry, choose Auto. **Stop** cancels the job.
+
+### Restore an edit after moving videos
+
+1. Open **Editor** with **Alt+4**. Press **Ctrl+Shift+O** to browse drafts, or **Ctrl+O** to open a saved JSON edit. The draft browser searches the current library. **Capture → Resume draft** still skips edits with missing recordings.
+2. Search by title or recording name. Use the arrow keys to select a result and press **Enter**. The list shows the save date, length, cut count and number of missing videos. If you see **Ready**, the paths exist. The app still needs readable files to play each cut.
+3. In **Locate recordings**, use **Match folder** when the files still have their original names. This checks only that folder. For a renamed file or duplicate names, select its row and use **Choose video**. Compare the original and proposed paths. Choose the original footage, since another video can have the same name and length.
+4. Press **Enter** on a row to choose or change its video. Review the proposed paths, then activate **Check and open** separately. Each proposed file must contain video through its last cut. If a check fails, replace the highlighted choice and retry. **Cancel** leaves the current edit open. One selection fixes every cut that used that recording.
+5. Review the new draft. The saved JSON, old draft and source videos stay in place. Reconnect any separate narration or music in **Audio**. Preview with **Ctrl+P** and use **Ctrl+S** to save a named copy. Check the cut boundaries before exporting.
+
+If a drive disconnects while you edit, **Preview** or **Export MP4** offers the same repair. After reconnecting, inspect the cuts and choose the command again. **Ctrl+Z** undoes that repair as a group. This changes the open edit only. Library cards still refer to the original paths.
+
+For precise trimming, **Ctrl+Left** and **Ctrl+Right** step along the output frame grid from the beginning of the selected cut. At 60 fps, 60 forward steps from the start of a long cut advance exactly one second.
+
+### Check a screen before recording
+
+1. Close private windows and notifications. Under **Settings → Recording devices**, select the capture method and monitor. Start with monitor 0.
+2. Select **Test screen capture** and confirm the two-second silent test. Move a harmless window on the selected monitor. The app decodes the temporary clip and deletes it.
+3. Read the result below the button. **Picture changed** means it decoded a visible change. A still desktop can also produce **No clear movement**. Repeat with motion. For a nearly black picture, check the monitor number and switch between Windows Capture and DXCam. Try 720p at 30 fps for repeated frames.
+4. Check the actual encoder name. **libx264** uses the CPU. If the requested device fell back to CPU, check the driver and run **Check this PC**. Changing the monitor, method, encoder or manual quality clears the result. Verify the game window, audio and sustained recording separately.
+
+### Check a recording input in the preview build
+
+Audio starts off. Older preferences with only an input number require a fresh selection. Open **Settings → Recording devices → Find inputs**, select the microphone and audio interface you intend to use, then choose **Check input**. The check asks the driver whether it supports 48 kHz mono. It leaves the microphone stream closed. Verify the selected name in the recording prompt and test a short disposable recording before relying on it.
+
+The app checks the saved number, name and audio interface again before opening the stream. If the device changes, use **Find inputs** and select it again or choose **Off**. Restart the app if a newly connected device is missing. Devices with identical names on the same interface can look alike. Confirm the physical input after changing equipment. OBS manages its own audio.
 
 ## Automatically select moments
 
@@ -77,7 +115,7 @@ Each drag shifts a boundary by a whole number of output frames by default. Turn 
 
 Normal playback shows the source. Paused previews include framing and the selected grade. Playback seeks depend on the decoder and can briefly pause when changing sources. Check the exported MP4 for final timing, audio and color. Export uses AAC where audio exists, with silent padding for cuts without audio in a mixed sequence.
 
-**Capture → Resume draft** reopens the newest usable local draft. **Editor → Drafts** lists up to ten and opens the full drafts folder. Restore missing recordings to their original paths if a draft is skipped. Applied changes and output settings save after a short delay and when changing projects or closing the app. Each newly opened edit gets a separate draft on modification. Use **Apply** for immediate feedback. Changing cuts, playback, saving, preview, export and normal close also commit valid pending In and Out values. Invalid points keep the current cut open. Press **Esc** in a time field to reset both points before committing. Use **Save a copy** to keep a named edit. Undo history lasts for the open session. Keep all referenced recordings in place.
+**Capture → Resume draft** reopens the newest usable local draft. In 0.13.0, **Editor → Drafts** lists up to ten usable drafts and opens the full drafts folder. Restore missing recordings to their original paths if a draft is skipped. The preview supports [draft search and reconnection](#restore-an-edit-after-moving-videos). Applied changes and output settings save after a short delay and when changing projects or closing the app. Each newly opened edit gets a separate draft on modification. Use **Apply** for immediate feedback. Changing cuts, playback, saving, preview, export and normal close also commit valid pending In and Out values. Invalid points keep the current cut open. Press **Esc** in a time field to reset both points before committing. Use **Save a copy** to keep a named edit. Undo history lasts for the open session. Keep all referenced recordings in place.
 
 If autosave fails, the editor retains your applied changes and retries before switching projects or closing. A failed retry blocks a project change. On close, keep the editor open unless you choose to discard unsaved changes. Free space or restore folder access, then use **Save a copy** to write a new JSON file in a writable location. Confirm the copy before closing.
 

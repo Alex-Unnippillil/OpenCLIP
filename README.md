@@ -15,6 +15,8 @@ Turn a recording into a highlight reel on your PC. **Game Clip Master** is the m
 
 **Other installation options** · [Source checkout](docs/getting-started.md#source-checkout) · [Offline kit](docs/windows.md#install-the-offline-kit) · [Recovery and updates](docs/windows.md#if-the-desktop-fails-to-open)
 
+**Testing the next build?** The [0.13.1a1 walkthrough](docs/editor.md#combine-recordings-in-the-preview-build) covers batch import, [recovering moved recordings](docs/editor.md#restore-an-edit-after-moving-videos), screen and audio checks, and export recovery. These features are in the review build. The [public 0.13.0 installer](https://github.com/Alex-Unnippillil/OpenCLIP/releases/tag/windows-1312ca6f0bab) follows the steps above.
+
 ![Capture page with manual recording, automatic game clips and instant replay](docs/screens/capture.png)
 
 ## Choose a recording method

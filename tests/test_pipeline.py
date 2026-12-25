@@ -63,6 +63,35 @@ class Replay:
                 yield Frame(i / 10, np.full((48, 64, 3), 80, np.uint8))
 
 
+def test_render_cli_delivers_mp4_when_history_cannot_open(tmp_path, sample, capsys):
+    from game_clip_master.editor import save
+
+    source = sample()
+    plan = tmp_path / "edit.json"
+    save(
+        plan,
+        dict(
+            project="local",
+            clips=[dict(source=str(source), start=0, end=1)],
+            output_fps=30,
+            aspect_ratio="16:9",
+            encode_on="cpu",
+        ),
+    )
+    output = tmp_path / "complete.mp4"
+    blocked = tmp_path / "blocked"
+    blocked.write_text("This is a file", encoding="utf-8")
+    assert (
+        cli.main(
+            ["render-edl", str(plan), str(output), "--home", str(blocked), "--short-side", "90"]
+        )
+        == 0
+    )
+    result = json.loads(capsys.readouterr().out)
+    assert result["encoder"] == "libx264" and "history" in result["warning"]
+    assert probe(output).frames == 30 and blocked.read_text(encoding="utf-8") == "This is a file"
+
+
 def test_live_from_fake_source(tmp_path):
     config = Settings(1, 0.5, 4, 30, "16:9", (1.4, 2.9))
     with Store(tmp_path) as store:
@@ -144,3 +173,35 @@ def test_bad_scan_and_invalid_sampling(tmp_path):
         with pytest.raises(ValueError):
             Settings(sample_fps=fps)
     assert cli.main(["scan-file", "unknown.mp4", "--home", str(tmp_path)]) == 1
+
+
+def test_capture_checks_saved_audio_before_opening_stream(tmp_path, monkeypatch):
+    import sys
+
+    from game_clip_master.controls import Controls
+    from game_clip_master.recording import record
+
+    monkeypatch.setitem(
+        sys.modules,
+        "sounddevice",
+        SimpleNamespace(
+            query_hostapis=lambda: [{"name": "MME"}],
+            query_devices=lambda: [dict(name="New mic", hostapi=0, max_input_channels=1)],
+        ),
+    )
+    monkeypatch.setattr(AudioTrack, "__enter__", lambda *_: pytest.fail("Unexpected recording"))
+    with Store(tmp_path) as store, pytest.raises(ValueError, match="Audio input changed"):
+        Session(store, Scorer(), Settings()).live(
+            Replay(), Analyzer(Motion()), 10, "libx264", audio_device=0, audio_label="Old mic (MME)"
+        )
+    with Store(tmp_path) as store, pytest.raises(ValueError, match="Audio input changed"):
+        record(
+            store,
+            Replay(),
+            Controls(),
+            64,
+            10,
+            2,
+            0,
+            preferences={"input_label": "Old mic (MME)", "capture_encoder": "libx264"},
+        )

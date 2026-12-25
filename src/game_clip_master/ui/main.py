@@ -19,11 +19,13 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QPlainTextEdit,
+    QProgressBar,
     QStackedWidget,
     QWidget,
 )
 
 from .. import cli
+from ..capture.audio import check_input, input_devices
 from ..capture.windows import DXCam, WindowsCapture
 from ..controls import Controls
 from ..games import GAMES
@@ -49,7 +51,7 @@ from .appearance import COLORS, Customize, apply_workspace
 from .art import MINT, Hero, StyleTile, icon
 from .background import CAPTURES, CaptureTray
 from .diagnostics import DebugPanel, Diagnostics
-from .imports import VIDEOS, find_highlights, legion_dialog
+from .imports import VIDEOS, choose_recordings, dropped_videos
 from .library import Library
 from .obs import ObsPanel
 from .widgets import box, button, check, choice, glyph, page, panel, row, text
@@ -78,10 +80,11 @@ def clock(seconds):
 
 
 class Window(QMainWindow):
-    version = "0.13.0"
+    version = "0.13.1a1"
 
     def __init__(self, home, *, safe=False):
         super().__init__()
+        self.setAcceptDrops(True)
         self.pref = Preferences(home)
         if safe:
             self.pref.data.update(
@@ -93,6 +96,7 @@ class Window(QMainWindow):
                 show_thumbs=False,
                 startup="Capture",
                 input_id=None,
+                input_label="",
                 device="cpu",
             )
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="gcm")
@@ -165,10 +169,17 @@ class Window(QMainWindow):
         self.locked.append(self.customize_button)
         self.import_button = button(top, " Import video", self.import_file, "", "import")
         self.import_button.setShortcut(QKeySequence("Ctrl+I"))
-        self.import_button.setToolTip("Import a local recording or game events (Ctrl+I)")
+        self.import_button.setToolTip(
+            "Choose one or more videos, or a single Legion events file (Ctrl+I)"
+        )
         self.locked.append(self.import_button)
         self.stack = QStackedWidget()
         right.addWidget(self.stack, 1)
+        self.task_progress = QProgressBar()
+        self.task_progress.setTextVisible(False)
+        self.task_progress.setFixedHeight(7)
+        self.task_progress.hide()
+        right.addWidget(self.task_progress)
         self.stats = text(right, "", "small", True)
         footer = row(right)
         glyph(footer, "dot", size=16)
@@ -238,14 +249,16 @@ class Window(QMainWindow):
         if "app_ram_mib" in data:
             metrics.append(f"{data['app_ram_mib']} MiB")
         if "encoder" in data:
-            metrics.extend(
-                [
-                    data["encoder"],
-                    f"{data['repeated_frames']} repeated frames",
-                    f"{data.get('skipped_samples', 0)} skipped samples",
-                    f"{data['audio_warnings']} audio warnings",
-                ]
-            )
+            metrics.append(data["encoder"])
+            if failed := data.get("fallback_from"):
+                metrics.append(f"CPU retry after {failed}")
+            for key, label in (
+                ("repeated_frames", "repeated frames"),
+                ("skipped_samples", "skipped samples"),
+                ("audio_warnings", "audio warnings"),
+            ):
+                if key in data:
+                    metrics.append(f"{data[key]} {label}")
         else:
             metrics.extend(
                 [
@@ -286,12 +299,16 @@ class Window(QMainWindow):
         if name == "Clip library":
             self.library.refresh()
 
-    def update_pref(self, key, value):
+    def update_pref(self, key, value, **related):
         try:
-            self.pref.save({key: value})
+            self.pref.save({key: value, **related})
         except (ValueError, OSError) as exc:
             self.status.setText(str(exc))
             return False
+        if key in {"manual_quality", "screen_source", "monitor", "capture_encoder"}:
+            self.capture_result.setText(
+                "Recording settings changed. Test the new setup before recording."
+            )
         self.describe()
         return True
 
@@ -326,7 +343,7 @@ class Window(QMainWindow):
         audio = self.values["input_id"]
         self.device_line.setText(
             f"{SCREEN_SOURCES[self.values['screen_source']]}    ·    Monitor {self.values['monitor']}    ·    "
-            + ("Audio off" if audio is None else f"Input {audio}")
+            + ("Audio off" if audio is None else f"Input {audio} · {self.values['input_label']}")
         )
         shortcut = self.values["hotkey"] and self.values["auto_moments"]
         self.mark_hint.setText("Ctrl+Alt+F8 to mark" if shortcut else "Shortcut off")
@@ -914,7 +931,18 @@ class Window(QMainWindow):
             True,
         )
         self.check_capture = button(card, "Test screen capture", self.test_capture, "compact")
+        self.locked.append(self.check_capture)
         self.check_capture.setToolTip("Test the selected monitor and encoder for two seconds")
+        self.capture_result = text(
+            card,
+            "Move a nonprivate window during the test so you can check for a changing picture.",
+            "sub",
+            True,
+        )
+        self.capture_result.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByKeyboard
+            | Qt.TextInteractionFlag.TextSelectableByMouse
+        )
         bar = row(card)
         text(bar, "Audio input", "sub")
         self.devices = choice(
@@ -923,17 +951,24 @@ class Window(QMainWindow):
             if self.values["input_id"] is None
             else {
                 None: "Off · silent recording",
-                self.values["input_id"]: f"Input {self.values['input_id']}",
+                self.values["input_id"]: self.values["input_label"],
             },
             self.values["input_id"],
-            lambda v: self.update_pref("input_id", v),
+            self.select_input,
             name="Recording audio input",
         )
         self.devices.setMinimumWidth(240)
+        self.devices.setSizeAdjustPolicy(
+            self.devices.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.devices.setToolTip(self.values["input_label"])
         button(bar, "Find inputs", self.list_devices)
+        bar = row(card)
+        self.input_check = button(bar, "Check input", self.test_input, "compact")
+        self.input_check.setEnabled(self.values["input_id"] is not None)
         text(
-            card,
-            "Recording audio is optional. A selected device may be a microphone. Verify the input before starting.",
+            bar,
+            "An input may be a microphone. Check input tests format support without recording sound.",
             "sub",
             True,
         )
@@ -951,6 +986,9 @@ class Window(QMainWindow):
     def test_capture(self):
         from ..recording import check_capture
 
+        if self.task is not None:
+            self.status.setText("Finish the current task first.")
+            return
         settings = self.values.copy()
         method = SCREEN_SOURCES[settings["screen_source"]]
         if (
@@ -958,12 +996,14 @@ class Window(QMainWindow):
                 self,
                 "Test screen capture",
                 f"Capture monitor {settings['monitor']} with {method} for two seconds? "
-                "The test runs without audio. It deletes the test clip when finished.",
+                "Close private windows. Keep a nonprivate animation visible or move a window. "
+                "The test runs without audio and deletes the temporary clip.",
             )
             != QMessageBox.StandardButton.Yes
         ):
             return
         width, fps = QUALITY[settings["manual_quality"]]
+        self.capture_result.setText("Checking the monitor. Keep something moving on screen.")
 
         def work():
             return check_capture(
@@ -971,37 +1011,74 @@ class Window(QMainWindow):
             )
 
         def done(result):
-            message = (
-                f"{method}  ·  {result['encoder']}  ·  {result['width']} × {result['height']}  ·  "
+            summary = {
+                "dark": "The picture stayed nearly black. Check the monitor or try another capture method.",
+                "static": "No clear movement. Retry with a moving window before recording a game.",
+                "changing": "Video decoded and the picture changed.",
+            }[result["picture"]]
+            if settings["capture_encoder"] not in ("auto", result["encoder"]):
+                summary += " The selected encoder was unavailable. CPU encoding was used."
+            detail = (
+                f"Monitor {settings['monitor']}  ·  {method}  ·  {result['encoder']}  ·  {result['width']} × {result['height']}  ·  "
                 f"{result['captured_seconds']:.1f} s  ·  {result['repeated_frames']} repeated frames"
             )
             if result["repeated_frames"] > fps // 4:
-                message += "  ·  Try 720p or change the capture method."
-            self.status.setText(message)
-            self.log.setPlainText(message)
+                summary += " Try 720p or change the capture method."
+            self.status.setText(summary)
+            self.capture_result.setText(summary + "\n" + detail)
+            self.log.setPlainText(self.capture_result.text())
+            if self.stack.currentWidget() is self.views["Settings"]:
+                self.capture_result.setFocus()
 
         self.run("Capture test", work, done)
 
-    def list_devices(self):
-        try:
-            import sounddevice as sd
-
-            devices = {
-                i: d["name"] for i, d in enumerate(sd.query_devices()) if d["max_input_channels"]
-            }
-        except Exception as exc:
-            self.status.setText(str(exc))
+    def select_input(self, device):
+        label = self.devices.currentText() if device is not None else ""
+        if not self.update_pref("input_id", device, input_label=label):
+            self.devices.blockSignals(True)
+            self.devices.setCurrentIndex(self.devices.findData(self.values["input_id"]))
+            self.devices.blockSignals(False)
             return
-        self.devices.blockSignals(True)
-        self.devices.clear()
-        self.devices.addItem("Off · silent recording", None)
-        for i, name in devices.items():
-            self.devices.addItem(f"{i} · {name}", i)
-        current = self.values["input_id"]
-        if current not in devices:
-            self.update_pref("input_id", None)
-        self.devices.setCurrentIndex(max(0, self.devices.findData(current)))
-        self.devices.blockSignals(False)
+        self.devices.setToolTip(label)
+        self.input_check.setEnabled(device is not None)
+        self.status.setText(f"Input {device} · {label}" if label else "Recording audio is off.")
+
+    def test_input(self):
+        device, label = self.values["input_id"], self.values["input_label"]
+        if device is None:
+            return
+        self.run(
+            "Check input",
+            lambda: check_input(device, label),
+            lambda _: self.status.setText(f"{label} supports 48 kHz mono. No sound recorded."),
+        )
+
+    def list_devices(self):
+        def listed(devices):
+            current = self.values["input_id"]
+            changed = current is not None and devices.get(current) != self.values["input_label"]
+            if changed:
+                if not self.update_pref("input_id", None, input_label=""):
+                    return
+                self.input_check.setEnabled(False)
+                self.devices.setToolTip("")
+                current = None
+            self.devices.blockSignals(True)
+            self.devices.clear()
+            self.devices.addItem("Off · silent recording", None)
+            for i, name in devices.items():
+                self.devices.addItem(name, i)
+            self.devices.setCurrentIndex(max(0, self.devices.findData(current)))
+            self.devices.blockSignals(False)
+            self.status.setText(
+                "Audio input changed. Audio is off until you select an input again."
+                if changed
+                else f"Found {len(devices)} inputs. Choose one to enable recording audio."
+                if devices
+                else "No recording inputs found. You can record silently."
+            )
+
+        self.run("Find inputs", input_devices, listed)
 
     def system_page(self, layout):
         card = panel(layout)
@@ -1155,70 +1232,47 @@ class Window(QMainWindow):
 
         self.run("Demo", lambda: create_sample(folder, self.controls), loaded)
 
+    def dragEnterEvent(self, event):
+        if (
+            not self.busy
+            and event.possibleActions() & Qt.DropAction.CopyAction
+            and dropped_videos(event.mimeData())
+        ):
+            event.setDropAction(Qt.DropAction.CopyAction)
+            event.accept()
+        else:
+            event.ignore()
+
+    def dropEvent(self, event):
+        paths = dropped_videos(event.mimeData())
+        if not paths or self.busy or not event.possibleActions() & Qt.DropAction.CopyAction:
+            event.ignore()
+            return
+        # CopyAction leaves Explorer's original files in place, even on the same drive.
+        event.setDropAction(Qt.DropAction.CopyAction)
+        event.accept()
+        QTimer.singleShot(0, lambda: choose_recordings(self, paths))
+
     def import_file(self):
-        path, _ = QFileDialog.getOpenFileName(
+        paths, _ = QFileDialog.getOpenFileNames(
             self,
-            "Import recording or Legion metadata",
+            "Import recordings or Legion metadata",
             "",
             "Recordings and events (*.mp4 *.mkv *.mov *.webm *.avi *.m4v *.ts *.json);;"
             + VIDEOS
             + ";;Legion events (*.json)",
         )
-        if not path:
-            return
-        dialog = QDialog(self)
-        if Path(path).suffix.lower() == ".json":
-            legion_dialog(self, path)
-            return
-        dialog.setWindowTitle("Import video")
-        form = box(dialog, pad=20, gap=12)
-        dialog.setFixedWidth(480)
-        text(form, Path(path).name, "headline", True)
-        text(form, "Edit the recording, rank moments or scan for game events.", "sub", True)
-        mode = choice(
-            form,
-            {
-                "full": "Edit full recording",
-                "auto": "Auto highlights · build a timeline",
-                "rank": "Find highlights · activity or AI search",
-                "motion": "Look for motion",
-                **{k: g.name for k, g in GAMES.items()},
-            },
-            "full",
-            name="Import mode",
-        )
-        marks = QLineEdit()
-        marks.setAccessibleName("Optional marks in seconds, separated by commas")
-        marks.setPlaceholderText("Optional marks in seconds, e.g. 15, 56.5")
-        marks.setEnabled(False)
-        mode.currentIndexChanged.connect(
-            lambda: marks.setEnabled(mode.currentData() not in ("rank", "full"))
-        )
-        form.addWidget(marks)
-        bar = row(form)
-        bar.addStretch()
-        button(bar, "Cancel", dialog.reject)
-        button(bar, "Import", dialog.accept, "primary")
-        if dialog.exec():
-            if mode.currentData() == "rank":
-                find_highlights(self, path)
-                return
-            try:
-                times = (
-                    ()
-                    if mode.currentData() == "full"
-                    else tuple(float(t) for t in marks.text().split(",") if t.strip())
-                )
-                self.import_video(path, mode.currentData(), times)
-            except ValueError:
-                self.status.setText("Enter marks as comma-separated seconds.")
+        choose_recordings(self, paths)
 
     def import_video(self, path, mode="full", marks=()):
+        if mode == "full":
+            self.library.import_recordings([path])
+            return
         data = self.values
 
         def work():
-            if mode in ("full", "auto"):
-                draft = scan([path], data, self.controls, marks) if mode == "auto" else {}
+            if mode == "auto":
+                draft = scan([path], data, self.controls, marks)
                 with Store(data["folder"]) as store:
                     return add_media(store, path, "Imported") | draft
             if mode == "motion":
@@ -1285,7 +1339,9 @@ class Window(QMainWindow):
             message += "\n\nUse the system tray icon to stop or reopen Game Clip Master. If no tray is available, use the taskbar."
         audio = self.values["input_id"]
         message += "\n\n" + (
-            "Audio is off." if audio is None else f"Audio input {audio} will also be recorded."
+            "Audio is off."
+            if audio is None
+            else f"Audio input {audio} will also be recorded.\n{self.values['input_label']}"
         )
         return (
             QMessageBox.question(self, "Confirm recording", message)
@@ -1376,8 +1432,13 @@ class Window(QMainWindow):
         text(
             form,
             f"{values['quality']}   ·   "
-            + ("Audio off" if values["input_id"] is None else f"Audio input {values['input_id']}"),
+            + (
+                "Audio off"
+                if values["input_id"] is None
+                else f"Audio input {values['input_id']} · {values['input_label']}"
+            ),
             "mint",
+            True,
         )
         text(
             form,
@@ -1502,6 +1563,11 @@ class Window(QMainWindow):
         self.timer.start(90)
 
     def set_busy(self):
+        progress = self.busy in ("Import videos", "Demo", "Export", "Preview", "Draft export")
+        self.task_progress.setVisible(progress)
+        if progress:
+            self.task_progress.setAccessibleName(f"{self.busy} progress")
+            self.task_progress.setRange(0, 0)
         for widget in self.locked:
             widget.setDisabled(bool(self.busy))
         self.pc_button.setVisible(not self.busy)
@@ -1526,6 +1592,7 @@ class Window(QMainWindow):
                 "Replay",
                 "Auto",
                 "Import",
+                "Import videos",
                 "Window check",
                 "Capture test",
                 "Draft export",
@@ -1624,6 +1691,13 @@ class Window(QMainWindow):
                 break
             if key == "progress":
                 seconds, total, events = value
+                if not self.task_progress.isHidden() and total and total > 0:
+                    self.task_progress.setRange(0, 100)
+                    self.task_progress.setValue(max(0, min(99, round(100 * seconds / total))))
+                if self.busy == "Import videos":
+                    if not self.controls.stop.is_set():
+                        self.status.setText(f"Checking recording {events} of {total}")
+                    continue
                 if self.busy == "Benchmark":
                     if not self.controls.stop.is_set():
                         stage = (
@@ -1655,6 +1729,10 @@ class Window(QMainWindow):
                     )
                 elif self.busy in ("Export", "Preview") and not self.controls.stop.is_set():
                     operation = "Preparing preview" if self.busy == "Preview" else "Exporting MP4"
+                    if failed := self.controls.metrics.get("fallback_from"):
+                        operation = f"{failed} failed · restarting on CPU"
+                    elif encoder := self.controls.metrics.get("encoder"):
+                        operation += f" · {encoder}"
                     self.status.setText(
                         f"{operation}   ·   {min(99, round(100 * seconds / max(total, 0.001)))}%"
                     )
@@ -1733,8 +1811,9 @@ class Window(QMainWindow):
         try:
             self.status.setText("Done")
             result = task.result()
+            details = self.controls.metrics if operation in ("Export", "Preview") else result
             self.callback(result)
-            self.diagnostics.record(operation, result)
+            self.diagnostics.record(operation, details)
             if operation in CAPTURES:
                 self.tray.refresh(
                     "Saved · Open to review" if self.pending_review else "Capture stopped"
@@ -1751,6 +1830,8 @@ class Window(QMainWindow):
             else:
                 self.status.setText(str(exc)[:175])
             self.log.setPlainText(str(exc))
+            if operation == "Capture test":
+                self.capture_result.setText(self.status.text())
             if operation in CAPTURES and not isinstance(exc, InterruptedError):
                 self.tray.refresh("Capture stopped · Open for details", "warning")
 

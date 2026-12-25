@@ -42,6 +42,15 @@ def test_release_version_matches_installer_and_desktop():
     assert f'version = "{version}"' in (root / "src/game_clip_master/ui/main.py").read_text("utf-8")
 
 
+@pytest.mark.parametrize("version", ("0.13.0", "0.13.1a1"))
+def test_kit_selects_exact_application_even_for_review_builds(tmp_path, version):
+    (tmp_path / "pyproject.toml").write_text(
+        f'[project]\nversion = "{version}"\n', encoding="utf-8"
+    )
+    expected = f"game-clip-master[capture-win,inspect,openvino,desktop]=={version}"
+    assert setup.application_requirement(tmp_path) == expected
+
+
 def test_wheelset_missing_added_and_corrupt(tmp_path):
     wheels = tmp_path / "wheels"
     wheels.mkdir()

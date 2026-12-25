@@ -13,6 +13,7 @@ from . import doctor
 from .buffer.encoder import NVENC
 from .capture.file import VideoFile
 from .capture.windows import DXCam, WindowsCapture
+from .controls import Controls
 from .editor.encoding import CODECS, DEVICES, PORTRAIT
 from .editor.render import render
 from .fusion import Scorer
@@ -258,25 +259,32 @@ def execute(args, controls=None):
         export_bundle(OpenCLIP.prepared(args.home, "openclip", "cpu"), args.directory)
         return {"bundle": str(args.directory)}
     if args.command == "render-edl":
-        with Store(args.home) as store:
-            encoders = []
-            project = render(
-                args.edl,
-                args.output,
-                args.short_side,
-                args.style,
-                controls=controls,
-                codec=args.codec,
-                device=args.encode_on,
-                portrait=args.portrait_fit,
-                on_encoder=encoders.append,
-            )
-            store.exported(project, args.output)
-            return {
-                "project": project,
-                "output": str(args.output.resolve()),
-                "encoder": encoders[0],
-            }
+        controls = controls or Controls()
+        encoders = []
+        project = render(
+            args.edl,
+            args.output,
+            args.short_side,
+            args.style,
+            controls=controls,
+            codec=args.codec,
+            device=args.encode_on,
+            portrait=args.portrait_fit,
+            on_encoder=encoders.append,
+        )
+        result = {
+            "project": project,
+            "output": str(args.output.resolve()),
+            "encoder": encoders[0],
+        }
+        if failed := controls.metrics.get("fallback_from"):
+            result["fallback_from"] = failed
+        try:
+            with Store(args.home) as store:
+                store.exported(project, args.output)
+        except (OSError, sqlite3.Error, ValueError):
+            result["warning"] = "Export saved, but the library history could not be updated."
+        return result
 
     config = Settings(
         args.pre, args.post, args.sample_fps, args.output_fps, args.ratio, tuple(args.mark_at)

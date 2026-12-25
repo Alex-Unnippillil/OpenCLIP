@@ -11,12 +11,44 @@ import numpy as np
 
 from .buffer.encoder import negotiate
 from .capture import resize
-from .capture.audio import AudioTrack
+from .capture.audio import AudioTrack, check_input
 from .capture.windows import Live
 from .editor import save
 from .highlights import Detector, select
-from .media import FFMPEG, probe, run
-from .processes import start_tool
+from .media import FFMPEG, LOCAL, local_path, probe, run
+from .processes import run_tool, start_tool
+
+
+def inspect_recordings(paths, controls):
+    """Probe each distinct local file once before publishing any of the selection."""
+    if not paths:
+        raise ValueError("Choose at least one recording.")
+    clips = []
+    durations = {}
+    for index, path in enumerate(paths, 1):
+        if controls.stop.is_set():
+            raise InterruptedError("Import cancelled")
+        source = local_path(path)
+        try:
+            source = local_path(source.resolve(strict=True))
+            if source not in durations:
+                durations[source] = probe(source).duration
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+            raise ValueError(f"Cannot import {source.name}. {exc}") from exc
+        clips.append(dict(source=str(source), start=0, end=durations[source]))
+        controls.report(index, len(paths), index)
+    if controls.stop.is_set():
+        raise InterruptedError("Import cancelled")
+    return clips
+
+
+def publish_recordings(store, clips):
+    """Keep a whole selection as a single, reopenable edit without invented event markers."""
+    store.start(clips[0]["source"] if len(clips) == 1 else f"{len(clips)} recordings")
+    path = store.folder / "highlights.edl.json"
+    save(path, dict(project=store.session, clips=clips, aspect_ratio="16:9", output_fps=30))
+    store.import_clips(c | dict(moment=0, label="Imported", score=1.0) for c in clips)
+    return path
 
 
 def add_media(store, path, label, source=None, fps=30, *, seconds_after=None):
@@ -49,6 +81,50 @@ def add_media(store, path, label, source=None, fps=30, *, seconds_after=None):
     return result
 
 
+def inspect_capture(path, expected, stop):
+    """Decode the disposable recording. Never retain screen pixels in diagnostics."""
+    if stop.is_set():
+        raise InterruptedError("Capture test cancelled")
+    # 64 x 36 x 240 frames is at most 540 KiB at the highest supported test rate.
+    result = run_tool(
+        [
+            *FFMPEG,
+            "-xerror",
+            *LOCAL,
+            "-i",
+            str(path),
+            "-map",
+            "0:V:0",
+            "-vf",
+            "scale=64:36:flags=area,format=gray",
+            "-fps_mode",
+            "passthrough",
+            "-frames:v",
+            str(expected),
+            "-f",
+            "rawvideo",
+            "-threads:v",
+            "1",
+            "pipe:1",
+        ],
+        capture_output=True,
+        timeout=25,
+    )
+    if stop.is_set():
+        raise InterruptedError("Capture test cancelled")
+    if result.returncode or len(result.stdout) != 64 * 36 * expected:
+        raise RuntimeError(
+            "Could not decode the complete capture test. Try another capture method."
+        )
+    samples = np.frombuffer(result.stdout, dtype=np.uint8).reshape(expected, -1)
+    # A static desktop and a stalled adapter can look identical. Report only
+    # what was visible in the clip, without treating pixel changes as game FPS.
+    if samples.max() <= 8:
+        return "dark"
+    changes = np.ptp(samples, axis=0)
+    return "changing" if np.count_nonzero(changes >= 12) >= 8 else "static"
+
+
 def check_capture(source, controls, width, fps, encoder):
     """Use the real recording pipeline in a disposable library with audio disabled."""
     from pathlib import Path
@@ -71,9 +147,14 @@ def check_capture(source, controls, width, fps, encoder):
         if controls.stop.is_set():
             raise InterruptedError("Capture test cancelled")
         media = probe(result["output"])
+        count = round(result["captured_seconds"] * fps)
+        # A late callback can skip the last tick before the two-second cutoff.
+        if media.audio or not 1.8 * fps <= count <= 2 * fps:
+            raise RuntimeError("Capture test incomplete. Try 720p at 30 fps.")
+        picture = inspect_capture(media.path, count, controls.stop)
         return {
             key: result[key] for key in ("captured_seconds", "encoder", "repeated_frames")
-        } | dict(width=media.width, height=media.height)
+        } | dict(width=media.width, height=media.height, picture=picture)
 
 
 def record(store, source, controls, width, fps, max_seconds, device=None, *, preferences=None):
@@ -129,6 +210,8 @@ def record(store, source, controls, width, fps, max_seconds, device=None, *, pre
         )
         try:
             if device is not None:
+                if preferences is not None:
+                    check_input(device, preferences.get("input_label"))
                 writer = stack.enter_context(wave.open(str(sound), "wb"))
                 writer.setparams((1, 2, AudioTrack.rate, 0, "NONE", "not compressed"))
                 track = stack.enter_context(AudioTrack(device, 6))

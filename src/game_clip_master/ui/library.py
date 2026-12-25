@@ -1,5 +1,6 @@
 """Non-destructive media library with asynchronous thumbnail generation."""
 
+import sqlite3
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
@@ -20,28 +21,48 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QMessageBox,
     QSizePolicy,
+    QWidget,
 )
 
 from ..editor.encoding import CODECS, DEVICES
+from ..editor.recovery import (
+    MAX_SECONDS,
+    check_duration,
+    drafts_in,
+    missing_recordings,
+    repaired_clips,
+)
 from ..editor.render import remux, render
 from ..editor.timeline import Timeline, preview
 from ..media import VIDEO, local_path, probe
+from ..recording import inspect_recordings, publish_recordings
 from ..storage import Store
 from ..styles import STYLES
-from .imports import VIDEOS, find_highlights
+from .art import Hero
+from .imports import VIDEOS, choose_recordings, find_highlights
 from .playback import Transport
+from .recovery import DraftBrowser, LocateRecordings
 from .sequence import SequenceMap
 from .widgets import box, button, choice, clear, panel, row, text
 
-MAX_SECONDS = (2**31 - 1) / 1000  # QSlider positions use signed 32-bit milliseconds.
+
+def suggested_video(folder, stem="Highlights"):
+    candidate = Path(folder) / f"{stem}.mp4"
+    number = 1
+    while candidate.exists() or candidate.is_symlink():
+        number += 1
+        candidate = Path(folder) / f"{stem} ({number}).mp4"
+    return str(candidate)
 
 
-def check_duration(clips):
-    if (
-        any(c["end"] > MAX_SECONDS for c in clips)
-        or sum(c["end"] - c["start"] for c in clips) > MAX_SECONDS
-    ):
-        raise ValueError("Recording or sequence exceeds the desktop timeline's 24.8-day range.")
+def remember_export(folder, project, video, summary):
+    """A history write failure must not hide a successfully published file."""
+    try:
+        with Store(folder) as store:
+            store.exported(project, str(video))
+    except (OSError, sqlite3.Error, ValueError):
+        return f"{summary} · History unavailable. Use Show folder."
+    return summary
 
 
 def still(clip, pos, style, ratio, portrait="crop"):
@@ -178,7 +199,7 @@ class Library:
             poster.setAlignment(Qt.AlignmentFlag.AlignCenter)
             clip = dict(source=item["path"], start=item["offset"])
             self.pending[self.workers.submit(preview, clip)] = poster
-            name = Path(item["source"]).name
+            name = Path(item["path"] if item["label"] == "Imported" else item["source"]).name
             title = text(card, f"{item['label']}   ·   {item['duration']:.1f} s", "strong")
             title.setToolTip(item["label"] + "  ·  " + item["path"])
             title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
@@ -186,7 +207,9 @@ class Library:
             subtitle.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
             text(card, item["started"] + " UTC", "small")
             bar = row(card, 4)
-            edit = button(bar, "Edit", lambda it=item: self.load(it["edl"], it), "primary")
+            edit = button(
+                bar, "Edit", lambda it=item: self.load(it["edl"], it, reconnect=True), "primary"
+            )
             play = button(bar, "Open", lambda it=item: self.open_media(it))
             play.setToolTip("Play the source file in your video player")
             more = button(bar, "More", lambda it=item: self.more(it), "ghost")
@@ -260,7 +283,7 @@ class Library:
                 "Copy original to MP4 · all audio tracks…", lambda: self.copy_original(item)
             )
         menu.addAction("Append to sequence", lambda: self.append_item(item))
-        menu.addAction("Edit entire session", lambda: self.load(item["edl"]))
+        menu.addAction("Edit entire session", lambda: self.load(item["edl"], reconnect=True))
         menu.addAction("Open source folder", lambda: self.open_folder(Path(item["path"]).parent))
         menu.addAction("Copy file path", lambda: self.copy_path(item["path"]))
         if item["latest"]:
@@ -285,7 +308,7 @@ class Library:
         path, _ = QFileDialog.getSaveFileName(
             self.app,
             "Copy whole original with all audio tracks",
-            str(Path(self.folder) / (source.stem + "-original.mp4")),
+            suggested_video(self.folder, source.stem + "-original"),
             "MP4 (*.mp4)",
         )
         if not path:
@@ -294,9 +317,7 @@ class Library:
 
         def work():
             remux(source, path, self.app.controls)
-            with Store(home) as store:
-                store.exported(item["session"], path)
-            return f"Original copied without re-encoding   ·   {path}"
+            return remember_export(home, item["session"], path, f"Original copied · {path}")
 
         self.app.run("Export", work, lambda message: self.exported(path, message))
 
@@ -328,12 +349,51 @@ class Library:
             self.refresh()
 
     def editor(self, layout):
+        self.start_panel = QWidget()
+        layout.addWidget(self.start_panel)
+        start = box(self.start_panel, gap=14)
+        hero = Hero()
+        start.addWidget(hero)
+        welcome = box(hero, pad=22, gap=10)
+        text(welcome, "NEW EDIT", "mint")
+        text(welcome, "Start with a recording", "hero", True)
+        text(welcome, "Drop videos here or pick files from your PC.", "strong", True)
+        actions = row(welcome)
+        self.pick_videos = button(
+            actions, "Choose videos", self.app.import_file, "primary", "import"
+        )
+        button(actions, "Try demo", self.app.demo, "compact", "play")
+        actions.addStretch()
+        resume = panel(start)
+        text(resume, "Continue editing", "headline")
+        text(
+            resume,
+            "Resume a recent edit or browse drafts to reconnect recordings that moved.",
+            "sub",
+            True,
+        )
+        actions = row(resume)
+        button(actions, "Resume draft", self.resume, "compact")
+        button(actions, "Browse drafts", self.drafts, "compact")
+        button(actions, "Open edit", self.pick, "compact", "folder")
+        actions.addStretch()
+        text(
+            start,
+            "Ctrl+I  Import videos     ·     Ctrl+O  Open an edit     ·     F6  Read status",
+            "sub",
+            True,
+        )
+        start.addStretch()
+        self.workspace = QWidget()
+        layout.addWidget(self.workspace, 1)
+        self.workspace.hide()
+        layout = box(self.workspace)
         layout.setSpacing(12)
         self.toolbar = row(layout, 7)
         bar = row(self.toolbar, 7)
         button(bar, "Open edit", self.pick, "compact", "folder")
         self.drafts_button = button(bar, "Drafts", self.drafts, "compact")
-        self.drafts_button.setToolTip("Reopen an automatically saved edit")
+        self.drafts_button.setToolTip("Browse autosaves or reconnect recordings (Ctrl+Shift+O)")
         self.save_button = button(bar, "Save a copy", self.save_plan, "compact")
         self.save_button.setToolTip("Save a new edit list (Ctrl+S or Ctrl+Shift+S)")
         self.undo_button = button(bar, "", self.undo, "compact", "undo")
@@ -480,6 +540,7 @@ class Library:
         for key, action in [
             ("K", self.transport.toggle),
             ("Ctrl+O", self.pick),
+            ("Ctrl+Shift+O", self.drafts),
             ("Ctrl+E", self.export),
             ("Ctrl+Up", lambda: self.change(-1)),
             ("Ctrl+Down", lambda: self.change(1)),
@@ -722,17 +783,47 @@ class Library:
 
     def add_file(self):
         self.transport.pause()
-        path, _ = QFileDialog.getOpenFileName(self.app, "Append a local video", "", VIDEOS)
-        if not path:
-            return
-        if not self.timeline:
-            self.app.import_video(path)
-            return
+        paths, _ = QFileDialog.getOpenFileNames(self.app, "Append local videos", "", VIDEOS)
+        choose_recordings(self.app, paths, append=True)
 
-        def append(media):
-            self.append(dict(source=str(media.path), start=0, end=media.duration))
+    def import_recordings(self, paths, append=False):
+        if self.app.busy or not self.preserve_edit():
+            return
+        paths = tuple(paths)
+        existing = self.timeline.clips.copy() if append and self.timeline else []
+        folder = self.folder
 
-        self.app.run("Inspect video", lambda: probe(path), append)
+        def work():
+            clips = inspect_recordings(paths, self.app.controls)
+            check_duration(existing + clips)
+            if existing:
+                return clips, None
+            with Store(folder) as store:
+                if self.app.controls.stop.is_set():
+                    raise InterruptedError("Import cancelled")
+                return clips, publish_recordings(store, clips)
+
+        def done(result):
+            clips, plan = result
+            durations = {c["source"]: c["end"] for c in clips}
+            if existing:
+                self.timeline.replace_sequence(self.list.currentRow(), existing + clips)
+                self.durations.update(durations)
+                self.app.show_page("Editor")
+                self.rebuild(len(existing))
+                self.list.setFocus()
+                self.app.status.setText(f"Appended {len(clips)}. Ctrl+Z removes this group.")
+            elif not self.app.isVisible() or self.app.isMinimized():
+                self.app.ready({"edl": str(plan), "events": len(clips)})
+            elif self.load(plan, durations=durations):
+                self.schedule_draft()
+                self.app.status.setText(
+                    "Recording ready. Set In and Out, then preview with Ctrl+P."
+                    if len(clips) == 1
+                    else f"Opened {len(clips)} recordings. Ctrl+Up or Ctrl+Down reorders a cut."
+                )
+
+        self.app.run("Import videos", work, done)
 
     def append(self, clip):
         if not self.trim():
@@ -746,7 +837,7 @@ class Library:
         if self.app.busy:
             return
         if self.timeline is None:
-            self.load(item["edl"], item)
+            self.load(item["edl"], item, reconnect=True)
             return
         try:
             self.append(self.match(Timeline(item["edl"]), item))
@@ -812,76 +903,55 @@ class Library:
             self.app.status.setText("Autosave failed. Use Save a copy. " + str(exc)[:85])
             return False
 
-    def recent_drafts(self):
-        root = Path(self.folder) / "drafts"
-        for path in sorted(
-            root.glob("*.edl.json"), key=lambda p: p.stat().st_mtime_ns, reverse=True
-        ):
-            try:
-                clips = Timeline(path).clips
-                check_duration(clips)
-                if all(Path(source).is_file() for source in {c["source"] for c in clips}):
-                    yield path, clips
-            except (ValueError, OSError):
-                continue
-
     def resume(self):
-        if not self.preserve_edit():
+        if self.app.busy or not self.preserve_edit():
             return
         try:
-            item = next(self.recent_drafts(), None)
-            if item is None:
+            draft = next((d for d in drafts_in(self.folder) if not d.missing), None)
+            if draft is None:
                 self.app.status.setText(
-                    "No usable draft in this library. Try demo or Import video."
+                    "No usable draft in this library. Open Editor → Browse drafts to locate moved recordings."
                 )
                 return
-            path, clips = item
-            if path == self.draft:
+            if draft.path == self.draft:
                 self.app.show_page("Editor")
                 self.list.setFocus()
-            elif not self.load(path):
+            elif not self.load(draft.path):
                 return
-            self.app.status.setText(f"Resumed draft · {Path(clips[0]['source']).name}")
+            self.app.status.setText(f"Resumed draft · {draft.title}")
         except OSError as exc:
             self.app.status.setText(str(exc))
 
     def drafts(self):
-        from PySide6.QtWidgets import QMenu
-
         self.transport.pause()
-        if not self.preserve_edit():
+        if self.app.busy or not self.preserve_edit():
             return
-        root = Path(self.folder) / "drafts"
-        try:
-            menu = QMenu(self.app)
-            menu.setStyleSheet(
-                "QMenu{background:#1c2435;padding:5px;}QMenu::item{padding:7px;}QMenu::item:selected{background:#27504c;}"
-            )
-            for path, clips in self.recent_drafts():
-                date = datetime.fromtimestamp(path.stat().st_mtime).strftime("%b %d  %H:%M")
-                title = Path(clips[0]["source"]).name[:36].replace("&", "&&")
-                menu.addAction(
-                    f"{date}    ·    {title}    ({len(clips)})",
-                    lambda checked=False, p=path: self.load(p),
-                )
-                if len(menu.actions()) == 10:
-                    break
-            if not menu.actions():
-                menu.addAction("No usable drafts in this library").setEnabled(False)
-            menu.addSeparator()
-            menu.addAction("Open drafts folder", lambda: self.open_folder(root)).setEnabled(
-                root.is_dir()
-            )
-            menu.exec(self.drafts_button.mapToGlobal(self.drafts_button.rect().bottomLeft()))
-            menu.deleteLater()
-        except OSError as exc:
-            self.app.status.setText(str(exc))
+        browser = DraftBrowser(self)
+        if browser.exec() and browser.path:
+            self.load(browser.path, reconnect=True)
+        browser.deleteLater()
 
     def pick(self):
         self.transport.pause()
         path, _ = QFileDialog.getOpenFileName(self.app, "Open edit list", "", "Edit lists (*.json)")
         if path:
-            self.load(path)
+            self.load(path, reconnect=True)
+
+    def locate(self, missing):
+        self.transport.pause()
+        dialog = LocateRecordings(self, missing)
+        dialog.exec()
+        checked = dialog.checked
+        dialog.deleteLater()
+        if not checked:
+            self.app.status.setText("Reconnection cancelled. The current edit is unchanged.")
+        return checked
+
+    def save_repair(self):
+        if self.flush_draft():
+            self.app.status.setText(
+                "Recordings reconnected in a new draft. Review the cuts and use Ctrl+S for a named copy."
+            )
 
     @staticmethod
     def match(plan, item):
@@ -903,7 +973,7 @@ class Library:
                 return c
         raise ValueError("Source clip no longer matches this edit list")
 
-    def load(self, path, item=None):
+    def load(self, path, item=None, *, durations=None, reconnect=False):
         if self.app.busy:
             self.app.status.setText("Finish capture before editing.")
             return
@@ -914,16 +984,28 @@ class Library:
             if item:
                 plan.clips[:] = [self.match(plan, item)]
             check_duration(plan.clips)
-            for source in dict.fromkeys(c["source"] for c in plan.clips):
-                if not Path(source).is_file():
+            missing = missing_recordings(plan.clips)
+            if missing:
+                if not reconnect:
                     raise ValueError(
-                        f"Missing recording. Restore it before reopening this edit: {source}"
+                        f"Missing recording. Use Open edit to locate {Path(next(iter(missing))).name}."
                     )
+                checked = self.locate(missing)
+                if not checked:
+                    return False
+                plan.clips[:] = repaired_clips(plan.clips, checked)
+                durations = {str(m.path): m.duration for m in checked.values()}
+                if missing_recordings(plan.clips):
+                    raise ValueError("A recording moved during the check. Open the edit again.")
             self.draft = None
             self.clear_previews()
+            if durations:
+                self.durations.update(durations)
             self.transport.close()
             self.sequence.zoom = 1
             self.timeline = plan
+            self.start_panel.hide()
+            self.workspace.show()
             self.reviewed_mix = False
             self.format_label()
             self.ratio.blockSignals(True)
@@ -941,8 +1023,10 @@ class Library:
             self.rebuild(0)
             self.list.setFocus()
             self.draft = Path(self.folder) / "drafts" / f"{uuid4().hex}.edl.json"
+            if missing:
+                self.save_repair()
             return True
-        except (ValueError, OSError) as exc:
+        except (ValueError, OSError, RuntimeError) as exc:
             self.app.status.setText(str(exc))
 
     def describe_cut(self, item, n, clip):
@@ -1086,7 +1170,15 @@ class Library:
         if self.current():
             self.transport.pause(False)
             bar = self.transport.scrub
-            bar.setValue(bar.value() + round(delta * 1000 / self.fps.currentData()))
+            # Round an absolute frame position, so 60 steps at 60 fps cover
+            # exactly one second even though the slider uses milliseconds.
+            fps = self.fps.currentData()
+            offset = bar.value() - bar.minimum()
+            frame = round(offset * fps / 1000)
+            target = round(frame * 1000 / fps)
+            if (target - offset) * delta <= 0:
+                target = round((frame + delta) * 1000 / fps)
+            bar.setValue(bar.minimum() + target)
 
     def mark(self, index):
         if self.current():
@@ -1221,6 +1313,34 @@ class Library:
     def ready_to_render(self):
         if not self.timeline or self.app.busy or not self.trim():
             return False
+        try:
+            missing = missing_recordings(self.timeline.clips)
+        except (OSError, ValueError) as exc:
+            self.app.status.setText(f"Cannot check recordings. {exc}")
+            return False
+        if missing:
+            if not self.preserve_edit():
+                return False
+            checked = self.locate(missing)
+            if not checked:
+                return False
+            index = self.list.currentRow()
+            try:
+                updated = repaired_clips(self.timeline.clips, checked)
+                if missing_recordings(updated):
+                    raise ValueError("A recording moved during the check. Try again.")
+                self.timeline.replace_sequence(index, updated)
+            except (OSError, ValueError) as exc:
+                self.app.status.setText(str(exc))
+                return False
+            self.clear_previews()
+            self.durations.update({str(m.path): m.duration for m in checked.values()})
+            self.draft = Path(self.folder) / "drafts" / f"{uuid4().hex}.edl.json"
+            self.reviewed_mix = False
+            self.rebuild(index, self.transport.scrub.value())
+            self.save_repair()
+            self.list.setFocus()
+            return False
         if not self.reviewed_mix and "mix" in self.timeline.plan:
             mix = self.timeline.plan["mix"]
             if any(key in mix and mix[key]["volume"] for key in ("voice", "music", "mic")):
@@ -1261,7 +1381,7 @@ class Library:
             path, _ = QFileDialog.getSaveFileName(
                 self.app,
                 "Export a new MP4",
-                str(Path(self.folder) / "Highlights.mp4"),
+                suggested_video(self.folder),
                 "MP4 (*.mp4)",
             )
             if path and not Path(path).suffix:
@@ -1269,6 +1389,13 @@ class Library:
         if not path:
             return
         try:
+            destination = local_path(path)
+            if destination.exists() or destination.is_symlink():
+                raise ValueError(
+                    "That name is already in use. Choose a new name to keep both copies."
+                )
+            if cover is None and destination.suffix.lower() != ".mp4":
+                raise ValueError("Choose a new file ending in .mp4.")
             directory = Path(self.folder) / "edits"
             directory.mkdir(exist_ok=True, parents=True)
             plan = directory / f"{uuid4().hex}.edl.json"
@@ -1280,13 +1407,19 @@ class Library:
             def work():
                 encoders = []
                 options = dict(controls=self.app.controls, on_encoder=encoders.append)
-                if cover is not None:
-                    project = export_package(plan, path, cover, **options)
-                else:
-                    project = render(plan, path, size, style, **options)
-                with Store(home) as store:
-                    store.exported(project, str(video))
-                return f"Exported with {encoders[0]}   ·   {path}"
+                try:
+                    if cover is not None:
+                        project = export_package(plan, path, cover, **options)
+                    else:
+                        project = render(plan, path, size, style, **options)
+                except Exception:
+                    with suppress(OSError):
+                        plan.unlink(missing_ok=True)
+                    raise
+                summary = f"Exported with {encoders[0]}"
+                if failed := self.app.controls.metrics.get("fallback_from"):
+                    summary += f" after {failed} failed"
+                return remember_export(home, project, video, f"{summary} · {path}")
 
             self.app.run("Export", work, lambda message: self.exported(str(video), message))
         except (ValueError, OSError) as exc:

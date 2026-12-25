@@ -35,6 +35,8 @@ class Live:
         self.monitor = monitor
 
     def frames(self):
+        if self.cancel is not None and self.cancel.is_set():
+            return
         if sys.platform != "win32":
             raise OSError("Live capture requires Windows and the capture-win extra")
         with self.source() as read:
@@ -120,16 +122,17 @@ class WindowsCapture(Live):
         @capture.event
         def on_frame_arrived(frame, capture_control):
             nonlocal latest, next_conversion
+            if closed.is_set() or (self.cancel is not None and self.cancel.is_set()):
+                return
             # Some drivers can deliver updates at display refresh rate despite
-            # the requested interval. Drop excess callbacks before any copying.
-            if self.window:
-                now = time.monotonic()
-                if now + 0.001 < next_conversion:
-                    return
-                interval = 1 / self.fps
-                if now - next_conversion >= interval:
-                    next_conversion = now
-                next_conversion = max(now + interval * 0.8, next_conversion + interval)
+            # the requested interval. Cap monitor and window conversion alike.
+            now = time.monotonic()
+            if now + 0.001 < next_conversion:
+                return
+            interval = 1 / self.fps
+            if now - next_conversion >= interval:
+                next_conversion = now
+            next_conversion = max(now + interval * 0.8, next_conversion + interval)
             # The native BGRA mapping is valid only during the callback.
             pixels = frame.frame_buffer
             if self.max_width and pixels.shape[1] > self.max_width:

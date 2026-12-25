@@ -11,9 +11,10 @@ from PySide6.QtCore import qVersion
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QPlainTextEdit
 
-from ..buffer.encoder import H264, NVENC
+from ..editor.encoding import CODECS, candidates_for
 from .widgets import box, button, row, text
 
+ENCODERS = tuple(encoder.name for codec in CODECS for encoder in candidates_for(codec, "auto"))
 OPERATIONS = (
     "Manual",
     "Replay",
@@ -22,6 +23,7 @@ OPERATIONS = (
     "League setup",
     "Search",
     "Import",
+    "Import videos",
     "Export",
     "Preview",
     "Demo",
@@ -29,6 +31,8 @@ OPERATIONS = (
     "Checking",
     "Film",
     "Window check",
+    "Find inputs",
+    "Check input",
     "Inspect video",
 )
 NUMBERS = (
@@ -61,8 +65,9 @@ def safe_metrics(result):
         n = result.get(key)
         if type(n) in (int, float, bool) and -1e12 < n < 1e12 and math.isfinite(n):
             metrics[key] = round(n, 3) if type(n) is float else n
-    if result.get("encoder") in (*H264, *NVENC):
-        metrics["encoder"] = result["encoder"]
+    for key in ("encoder", "fallback_from"):
+        if result.get(key) in ENCODERS:
+            metrics[key] = result[key]
     if isinstance(result.get("suggestions"), list):
         metrics["selected"] = len(result["suggestions"])
     return metrics
@@ -198,8 +203,14 @@ class DebugPanel(QDialog):
         self.content.setPlainText(report)
         current = json.loads(report)["current"]
         last = next((r for r in reversed(self.data.history) if "repeated_frames" in r), {})
-        stats = current if "encoder" in current else last
-        if stats.get("repeated_frames"):
+        stats = current if "repeated_frames" in current else last
+        if current["task"] in ("Export", "Preview"):
+            tip = f"{current['task']} in progress."
+            if encoder := current.get("encoder"):
+                tip += f" Video encoder · {encoder}."
+            if failed := current.get("fallback_from"):
+                tip += f" Restarting the full edit on CPU after {failed} failed."
+        elif stats.get("repeated_frames"):
             tip = "Repeated frames can look like stutter. Try reducing recording resolution or FPS, then compare a second capture."
         elif stats.get("audio_warnings"):
             tip = (

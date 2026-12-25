@@ -21,7 +21,9 @@ try {
     else { & py -3.12 -m venv .venv-gcm }
     if ($LASTEXITCODE -ne 0) { throw 'Install Python 3.12 x64 with Tcl/Tk and the py launcher.' }
     $py = '.\.venv-gcm\Scripts\python.exe'
-    & $py -m pip --isolated install --no-index --no-cache-dir --find-links wheels 'game-clip-master[capture-win,inspect,openvino,desktop]'
+    $version = & $py -I -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])"
+    if ($LASTEXITCODE -ne 0 -or !$version) { throw 'Missing kit version. Extract a fresh kit.' }
+    & $py -m pip --isolated install --no-index --no-cache-dir --find-links wheels "game-clip-master[capture-win,inspect,openvino,desktop]==$version"
     if ($LASTEXITCODE -ne 0) { throw 'Offline installation failed.' }
     & $py -m pip check
     if ($LASTEXITCODE -ne 0) { throw 'Invalid dependencies.' }

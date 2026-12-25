@@ -21,6 +21,8 @@ QLabel {background:transparent;}
 QFrame#rail {background:#121620; border-right:1px solid #242938;}
 QFrame#panel {background:#171c28; border:1px solid #292f40; border-radius:14px;}
 QFrame#divider {background:#2a3040;}
+QProgressBar {background:#333c51; border:0; border-radius:3px;}
+QProgressBar::chunk {background:#6be5cc; border-radius:3px;}
 QLabel#display {font-size:29px; font-weight:700; letter-spacing:-1px;}
 QLabel#timecode {color:#f2f5fc;font-size:14px;font-weight:600;letter-spacing:1px;}
 QLabel#hero {font-size:25px; font-weight:700; letter-spacing:-0.6px;}
