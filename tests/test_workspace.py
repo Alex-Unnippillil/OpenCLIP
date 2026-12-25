@@ -834,3 +834,251 @@ def test_live_stats_handle_encoding_without_capture_metrics(desktop, task):
         w.debug_panel.close()
     finally:
         w.busy = ""
+
+
+def wait_dialog(dialog):
+    from PySide6.QtWidgets import QApplication
+
+    end = time.monotonic() + 30
+    while dialog.pending is not None:
+        QApplication.processEvents()
+        assert time.monotonic() < end
+        time.sleep(0.01)
+
+
+def test_find_moved_draft_reconnect_and_export(desktop, tmp_path, sample, monkeypatch):
+    from pathlib import Path
+
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QFileDialog
+
+    from game_clip_master.media import FFMPEG, run
+    from game_clip_master.ui.recovery import DraftBrowser, LocateRecordings
+
+    w, lib = desktop, desktop.library
+    video = sample("Årena.mp4")
+    digest = hashlib.sha256(video.read_bytes()).digest()
+    root = Path(lib.folder) / "drafts"
+    root.mkdir(exist_ok=True)
+    old = root / "play.edl.json"
+    clips = [
+        dict(source=str(video), start=1.5, end=2.5, moment=2, label="Goal"),
+        dict(source=str(video), start=0, end=1, transition="dip"),
+    ]
+    plan = dict(
+        project="match",
+        title="Final",
+        clips=clips,
+        output_fps=30,
+        aspect_ratio="16:9",
+        encode_on="cpu",
+    )
+    save(old, plan)
+    before = old.read_bytes()
+    os.utime(old, (1600000000, 1600000000))
+    moved = tmp_path / "New recordings"
+    moved.mkdir()
+    new = video.rename(moved / video.name)
+    for i in range(11):
+        save(
+            root / f"new{i}.edl.json",
+            plan
+            | dict(title="Later", clips=[dict(source=str(tmp_path / "other.mp4"), start=0, end=1)]),
+        )
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *_: str(moved))
+    visited = []
+
+    def browse(d):
+        d.show()
+        wait_dialog(d)
+        assert d.items.count() == 12
+        QTest.keyClick(d.search, Qt.Key.Key_Down)
+        assert d.items.currentRow() == 1
+        QTest.keyClick(d.search, Qt.Key.Key_Up)
+        assert d.items.currentRow() == 0
+        d.search.setText("absent")
+        assert not d.confirm.isEnabled() and not d.location.text()
+        d.search.setText("finaL")
+        assert d.items.count() == 1 and d.matches[0].path == old
+        d.search.setText("åRENA")
+        assert d.items.count() == 1 and d.matches[0].missing == 1
+        assert d.confirm.text() == "Locate recordings"
+        visited.append("browse")
+        d.confirm.click()
+        return d.result()
+
+    def locate(d):
+        d.show()
+        assert not d.confirm.isEnabled()
+        d.match_button.click()
+        wait_dialog(d)
+        assert d.items.count() == 1 and d.confirm.isEnabled()
+        assert Path(d.new.text()) == new and Path(d.old.text()) == video
+        d.confirm.click()
+        wait_dialog(d)
+        assert d.checked and d.result()
+        visited.append("locate")
+        return d.result()
+
+    monkeypatch.setattr(DraftBrowser, "exec", browse)
+    monkeypatch.setattr(LocateRecordings, "exec", locate)
+    w.show_page("Editor")
+    w.activateWindow()
+    lib.pick_videos.setFocus()
+    settle(w)
+    QTest.keyClick(
+        lib.pick_videos,
+        Qt.Key.Key_O,
+        Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier,
+    )
+    settle(w)
+    assert visited == ["browse", "locate"]
+    assert lib.draft != old and lib.draft.is_file() and lib.load(lib.draft)
+    assert lib.timeline.clips == [c | {"source": str(new)} for c in clips]
+    lib.side.addItem("90", 90)
+    lib.side.setCurrentIndex(lib.side.findData(90))
+    out = tmp_path / "review.mp4"
+    lib.export(str(out))
+    settle(w)
+    assert out.exists(), w.status.text()
+    media = probe(out)
+    assert media.audio and media.frames == 60 and media.duration == pytest.approx(2, abs=0.01)
+    run([*FFMPEG, "-xerror", "-i", str(out), "-f", "null", "-"])
+    assert old.read_bytes() == before and hashlib.sha256(new.read_bytes()).digest() == digest
+
+
+def test_wrong_video_keeps_current_edit_and_original_draft(desktop, tmp_path, sample, monkeypatch):
+    from PySide6.QtWidgets import QFileDialog
+
+    from game_clip_master.ui.recovery import LocateRecordings
+
+    lib = desktop.library
+    video = sample()
+    desktop.import_video(video)
+    settle(desktop)
+    assert lib.preserve_edit()
+    saved, timeline = lib.draft, lib.timeline
+    before = saved.read_bytes()
+    project = tmp_path / "missing.json"
+    save(project, timeline.plan | dict(clips=[dict(source="absent.mp4", start=2, end=5)]))
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_: (str(video), ""))
+
+    def too_short(d):
+        d.show()
+        d.choose_button.click()
+        assert d.confirm.isEnabled()
+        d.confirm.click()
+        wait_dialog(d)
+        assert not d.checked and "5.000 s" in d.status.text()
+        assert d.choose_button.isEnabled() and d.isVisible()
+        d.reject()
+        return d.result()
+
+    monkeypatch.setattr(LocateRecordings, "exec", too_short)
+    assert not lib.load(project, reconnect=True)
+    assert lib.timeline is timeline and lib.draft == saved and saved.read_bytes() == before
+    assert "cancelled" in desktop.status.text()
+
+
+def test_editor_rechecks_missing_sources_before_render(desktop, tmp_path, sample, monkeypatch):
+    w, lib = desktop, desktop.library
+    video = sample()
+    w.import_video(video)
+    settle(w)
+    assert lib.preserve_edit()
+    old = lib.draft
+    old_data = old.read_bytes()
+    # Simulate the disk detaching without renaming a file held by a Windows decoder.
+    missing = str(tmp_path / "disconnected.mp4")
+    lib.timeline.clips[0] = lib.current() | {"source": missing}
+    monkeypatch.setattr(lib, "locate", lambda limits: {missing: probe(video)})
+    target = tmp_path / "unreviewed.mp4"
+    lib.export(str(target))
+    assert not w.task and not target.exists()
+    assert lib.draft.is_file() and lib.draft != old and old.read_bytes() == old_data
+    assert lib.current()["source"] == str(video)
+    lib.undo()
+    assert lib.current()["source"] == missing
+    lib.undo(True)
+    assert lib.current()["source"] == str(video)
+    settle(w)
+
+
+def test_step_follows_output_frame_grid_from_trimmed_start(desktop, sample, tmp_path):
+    lib = desktop.library
+    plan = tmp_path / "trim.json"
+    save(
+        plan,
+        dict(
+            project="frame step",
+            output_fps=60,
+            aspect_ratio="16:9",
+            clips=[dict(source=str(sample()), start=0.125, end=2.8)],
+        ),
+    )
+    assert lib.load(plan)
+    settle(desktop)
+    bar = lib.transport.scrub
+    assert bar.minimum() == 125
+    for fps in (24, 25, 30, 50, 60, 120):
+        lib.fps.setCurrentIndex(lib.fps.findData(fps))
+        bar.setValue(125)
+        for i in range(1, fps + 1):
+            lib.step(1)
+            assert bar.value() == 125 + round(1000 * i / fps)
+        for _ in range(fps):
+            lib.step(-1)
+        assert bar.value() == 125
+    bar.setValue(128)
+    lib.step(1)
+    assert bar.value() == 133
+    bar.setValue(131)
+    lib.step(-1)
+    assert bar.value() == 125
+
+
+def test_screen_test_is_opt_in_and_reports_fallback_and_failure(desktop, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    from game_clip_master import recording
+    from game_clip_master.ui import main
+
+    w = desktop
+    w.show_page("Settings")
+    w.pref.save(dict(capture_encoder="h264_nvenc"))
+    calls = []
+    monkeypatch.setattr(
+        main, "screen_source", lambda settings, fps: calls.append(settings["monitor"])
+    )
+
+    def test_source(*args):
+        if len(calls) > 1:
+            raise RuntimeError("Monitor disconnected")
+        return dict(
+            picture="dark",
+            encoder="libx264",
+            width=1280,
+            height=720,
+            captured_seconds=2,
+            repeated_frames=0,
+        )
+
+    monkeypatch.setattr(recording, "check_capture", test_source)
+    monkeypatch.setattr(QMessageBox, "question", lambda *_: QMessageBox.StandardButton.No)
+    w.test_capture()
+    assert not calls and not w.task
+    monkeypatch.setattr(QMessageBox, "question", lambda *_: QMessageBox.StandardButton.Yes)
+    w.test_capture()
+    settle(w)
+    assert len(calls) == 1
+    msg = w.capture_result.text()
+    assert "nearly black" in msg and "CPU" in msg and "libx264" in msg
+    assert w.update_pref("monitor", 1)
+    assert "settings changed" in w.capture_result.text()
+    w.test_capture()
+    settle(w)
+    assert (
+        "Monitor disconnected" in w.capture_result.text()
+        and "nearly black" not in w.capture_result.text()
+    )

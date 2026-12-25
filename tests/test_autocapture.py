@@ -165,7 +165,8 @@ def test_window_closes_before_foreground_switch(monkeypatch):
     assert len(list(camera.frames())) == 1
 
 
-def test_high_refresh_callbacks_are_dropped_before_conversion(monkeypatch):
+@pytest.mark.parametrize("target", [None, 47])
+def test_high_refresh_callbacks_are_dropped_before_conversion(monkeypatch, target):
     converted = []
     clock = [100.0]
     monkeypatch.setattr(win, "time", SimpleNamespace(monotonic=lambda: clock[0]))
@@ -173,7 +174,8 @@ def test_high_refresh_callbacks_are_dropped_before_conversion(monkeypatch):
 
     class Capture:
         def __init__(self, **opts):
-            assert opts["window_hwnd"] == 47
+            assert opts["window_hwnd"] == target
+            assert opts["monitor_index"] == (None if target else 1)
 
         def event(self, handler):
             setattr(self, handler.__name__, handler)
@@ -186,8 +188,8 @@ def test_high_refresh_callbacks_are_dropped_before_conversion(monkeypatch):
             return SimpleNamespace(is_finished=lambda: True)
 
     monkeypatch.setitem(sys.modules, "windows_capture", SimpleNamespace(WindowsCapture=Capture))
-    with win.WindowsCapture(30, window=47).source() as read:
-        with pytest.raises(win.WindowClosed):
+    with win.WindowsCapture(30, window=target).source() as read:
+        with pytest.raises(win.WindowClosed if target else RuntimeError):
             read()
     assert converted == list(range(0, 240, 8))
 

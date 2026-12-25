@@ -184,3 +184,55 @@ def test_desktop_saves_games_imports_edits_and_renders(tmp_path, sample, monkeyp
     finally:
         window.close()
         app.processEvents()
+
+
+def test_desktop_recovery_dialogs_fit_large_text_and_allow_keyboard_exit(tmp_path, monkeypatch):
+    """Also runs with the native Windows Qt platform and system font metrics."""
+    monkeypatch.setenv("QT_QPA_PLATFORM", os.getenv("QT_QPA_PLATFORM", "offscreen"))
+    pytest.importorskip("PySide6")
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication, QLineEdit, QListWidget
+
+    from game_clip_master.editor import save
+    from game_clip_master.ui.appearance import apply_workspace
+    from game_clip_master.ui.main import Window
+    from game_clip_master.ui.recovery import DraftBrowser, LocateRecordings
+
+    app = QApplication.instance() or QApplication([])
+    window = Window(tmp_path)
+    try:
+        window.pref.save(dict(theme="High contrast", text_size=15))
+        apply_workspace(window)
+        window.resize(984, 630)
+        window.show()
+        library = window.library
+        folder = Path(library.folder) / "drafts"
+        folder.mkdir(parents=True, exist_ok=True)
+        source = str(tmp_path / ("Practice-" + "x" * 95 + ".mp4"))
+        save(
+            folder / "game.edl.json",
+            dict(
+                project="Review",
+                output_fps=60,
+                aspect_ratio="16:9",
+                clips=[dict(source=source, start=0, end=7)],
+            ),
+        )
+        for dialog in (DraftBrowser(library), LocateRecordings(library, {source: 7})):
+            dialog.show()
+            end = time.monotonic() + 15
+            while dialog.pending is not None:
+                QTest.qWait(20)
+                assert time.monotonic() < end
+            QTest.qWait(70)
+            assert dialog.width() <= 984 and dialog.height() <= 630
+            assert dialog.items.count() == 1 and "missing" in dialog.items.item(0).text().lower()
+            for kind in (QListWidget, QLineEdit):
+                assert all(control.accessibleName() for control in dialog.findChildren(kind))
+            assert dialog.confirm.isEnabled() == isinstance(dialog, DraftBrowser)
+            QTest.keyClick(dialog.items, Qt.Key.Key_Escape)
+            assert not dialog.isVisible() and dialog.result() == 0
+    finally:
+        window.close()
+        app.processEvents()

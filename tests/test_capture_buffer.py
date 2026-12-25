@@ -97,19 +97,30 @@ def test_abort_cleans_ring(tmp_path):
     assert not list(tmp_path.iterdir())
 
 
-def test_recording_diagnostic_uses_disposable_library():
+@pytest.mark.parametrize(("shade", "picture"), [(None, "changing"), (0, "dark"), (130, "static")])
+def test_recording_diagnostic_uses_disposable_library(shade, picture, monkeypatch, tmp_path):
+    import tempfile
+
     from game_clip_master.capture import Frame
     from game_clip_master.controls import Controls
     from game_clip_master.recording import check_capture
 
     def frames():
         for i in range(22):
-            yield Frame(i / 10, np.full((72, 128, 3), i, np.uint8))
+            level = i * 10 if shade is None else shade
+            yield Frame(i / 10, np.full((72, 128, 3), level, np.uint8))
 
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     report = check_capture(SimpleNamespace(frames=frames), Controls(), 128, 10, "libx264")
     assert report == dict(
-        captured_seconds=2.0, encoder="libx264", width=128, height=72, repeated_frames=0
+        captured_seconds=2.0,
+        encoder="libx264",
+        width=128,
+        height=72,
+        repeated_frames=0,
+        picture=picture,
     )
+    assert not list(tmp_path.iterdir())
 
 
 def test_capture_channel_order_and_owned_memory(monkeypatch):
@@ -122,3 +133,23 @@ def test_capture_channel_order_and_owned_memory(monkeypatch):
     fallback = rgb_converter()(pixels)
     pixels.fill(0)
     assert np.array_equal(native, expected) and np.array_equal(fallback, expected)
+
+
+@pytest.mark.parametrize("cancelled", [True, False])
+def test_capture_picture_check_rejects_partial_decode_and_late_cancel(
+    monkeypatch, tmp_path, cancelled
+):
+    from threading import Event
+
+    from game_clip_master import recording
+
+    stop = Event()
+
+    def partial(*args, **kwargs):
+        if cancelled:
+            stop.set()
+        return SimpleNamespace(returncode=0, stdout=bytes(64 * 36))
+
+    monkeypatch.setattr(recording, "run_tool", partial)
+    with pytest.raises(InterruptedError if cancelled else RuntimeError):
+        recording.inspect_capture(tmp_path / "test.mkv", 20, stop)

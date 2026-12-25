@@ -15,8 +15,8 @@ from .capture.audio import AudioTrack, check_input
 from .capture.windows import Live
 from .editor import save
 from .highlights import Detector, select
-from .media import FFMPEG, local_path, probe, run
-from .processes import start_tool
+from .media import FFMPEG, LOCAL, local_path, probe, run
+from .processes import run_tool, start_tool
 
 
 def inspect_recordings(paths, controls):
@@ -81,6 +81,50 @@ def add_media(store, path, label, source=None, fps=30, *, seconds_after=None):
     return result
 
 
+def inspect_capture(path, expected, stop):
+    """Decode the disposable recording. Never retain screen pixels in diagnostics."""
+    if stop.is_set():
+        raise InterruptedError("Capture test cancelled")
+    # 64 x 36 x 240 frames is at most 540 KiB at the highest supported test rate.
+    result = run_tool(
+        [
+            *FFMPEG,
+            "-xerror",
+            *LOCAL,
+            "-i",
+            str(path),
+            "-map",
+            "0:V:0",
+            "-vf",
+            "scale=64:36:flags=area,format=gray",
+            "-fps_mode",
+            "passthrough",
+            "-frames:v",
+            str(expected),
+            "-f",
+            "rawvideo",
+            "-threads:v",
+            "1",
+            "pipe:1",
+        ],
+        capture_output=True,
+        timeout=25,
+    )
+    if stop.is_set():
+        raise InterruptedError("Capture test cancelled")
+    if result.returncode or len(result.stdout) != 64 * 36 * expected:
+        raise RuntimeError(
+            "Could not decode the complete capture test. Try another capture method."
+        )
+    samples = np.frombuffer(result.stdout, dtype=np.uint8).reshape(expected, -1)
+    # A static desktop and a stalled adapter can look identical. Report only
+    # what was visible in the clip, without treating pixel changes as game FPS.
+    if samples.max() <= 8:
+        return "dark"
+    changes = np.ptp(samples, axis=0)
+    return "changing" if np.count_nonzero(changes >= 12) >= 8 else "static"
+
+
 def check_capture(source, controls, width, fps, encoder):
     """Use the real recording pipeline in a disposable library with audio disabled."""
     from pathlib import Path
@@ -103,9 +147,14 @@ def check_capture(source, controls, width, fps, encoder):
         if controls.stop.is_set():
             raise InterruptedError("Capture test cancelled")
         media = probe(result["output"])
+        count = round(result["captured_seconds"] * fps)
+        # A late callback can skip the last tick before the two-second cutoff.
+        if media.audio or not 1.8 * fps <= count <= 2 * fps:
+            raise RuntimeError("Capture test incomplete. Try 720p at 30 fps.")
+        picture = inspect_capture(media.path, count, controls.stop)
         return {
             key: result[key] for key in ("captured_seconds", "encoder", "repeated_frames")
-        } | dict(width=media.width, height=media.height)
+        } | dict(width=media.width, height=media.height, picture=picture)
 
 
 def record(store, source, controls, width, fps, max_seconds, device=None, *, preferences=None):

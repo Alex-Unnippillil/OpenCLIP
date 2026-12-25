@@ -24,6 +24,14 @@ Write-Output 'Installer checksum matches'
 4. Stop capture, back up named edits and close old Game Clip Master windows, including the tray app. Double-click **OpenCLIP-Setup-x64.exe**. It installs a private Python runtime and the desktop for your Windows account. Allow internet access for setup if FFmpeg or ffprobe is missing or incompatible.
 5. Select **Open Game Clip Master** when setup finishes. Use **Start → Game Clip Master** next time. Check for version **0.13.0** or later in the default sidebar. If an older shortcut opens, see [installation and recovery](windows.md#windows-setup). Continue to [step 2](#2-check-the-desktop).
 
+### Standalone installer for a preview
+
+Use this route to test the latest changes in [pull request 3](https://github.com/Alex-Unnippillil/OpenCLIP/pull/3). Each build has its own checksum, even when the version label stays the same.
+
+1. Sign in to GitHub. Follow the **Windows preview installer ZIP** link under **Latest build** in the pull request. If the link has expired, use a successful **Game Clip Master CI** run for the same commit and select **OpenCLIP-Windows-Setup** under **Artifacts** while available.
+2. Choose **Extract All**. In the extracted folder, verify the EXE against the included checksum using the [PowerShell check above](#published-installer). Compare the result with the value in the pull request for that build.
+3. Back up your library and close the current app, including the tray icon. Run **OpenCLIP-Setup-x64.exe** if your device policy permits unsigned software. Select **Open Game Clip Master**. Check for **0.13.1a1**, leave automatic updates off and follow the [preview walkthrough](editor.md#combine-recordings-in-the-preview-build).
+
 ### Windows kit
 
 For offline installation, [prepare Python and the media tools](windows.md#install-the-offline-kit) in advance. For a candidate build, sign in to GitHub, open a successful [Game Clip Master CI run](https://github.com/Alex-Unnippillil/OpenCLIP/actions/workflows/ci.yml) and confirm its commit. In **Artifacts**, select **Game-Clip-Master-Windows-x64-Python312**. Use **Extract All** to an empty writable folder. Keep the tools and wheels beside **Setup.exe**, then run it from the extracted folder. The kit can need internet to install prerequisites. Leave automatic updates off while verifying a specific build.
@@ -76,7 +84,7 @@ For future launches, double-click **Game-Clip-Master.cmd**. Leave `.venv-gcm` in
 3. Choose **Export MP4** (**Ctrl+E**). Pick a new filename such as `Skyline-720p.mp4` in Videos. Wait for the completion message. **Stop** cancels a render.
 4. Select **Play export** or **Show folder**. Watch the beginning and both cut boundaries. The finished ten-second MP4 is the file to share. Check every visible screen area and listen to the audio before sharing it.
 
-**What to back up.** Close the app first. Keep the active library, source recordings, any added audio and named JSON edits together in your backup. The default data root is `%LOCALAPPDATA%\GameClipMaster`. The library uses `clips.sqlite3` and session folders. **Capture → Resume draft** opens the newest usable autosave in this library. **Editor → Drafts** lists up to ten and opens the drafts folder. Damaged edits and drafts with missing recordings are skipped. Switching libraries keeps existing files in place and sends the next edit to the new drafts folder. Applied edits autosave after a short delay. A failed autosave keeps your changes open. Save a copy to another writable location before closing or changing projects.
+**What to back up.** Close the app first. Keep the active library, source recordings, any added audio and named JSON edits together in your backup. The default data root is `%LOCALAPPDATA%\GameClipMaster`. The library uses `clips.sqlite3` and session folders. **Capture → Resume draft** opens the newest usable autosave in this library. In 0.13.0, **Editor → Drafts** lists up to ten usable drafts and opens the drafts folder. Restore moved recordings to their original paths first. In the preview, [search the complete list and reconnect missing recordings](editor.md#restore-an-edit-after-moving-videos). Switching libraries keeps existing files in place and sends the next edit to the new drafts folder. Applied edits autosave after a short delay. A failed autosave keeps your changes open. Save a copy to another writable location before closing or changing projects.
 
 ## 5. Use your own footage
 

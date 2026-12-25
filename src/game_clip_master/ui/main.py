@@ -305,6 +305,10 @@ class Window(QMainWindow):
         except (ValueError, OSError) as exc:
             self.status.setText(str(exc))
             return False
+        if key in {"manual_quality", "screen_source", "monitor", "capture_encoder"}:
+            self.capture_result.setText(
+                "Recording settings changed. Test the new setup before recording."
+            )
         self.describe()
         return True
 
@@ -927,7 +931,18 @@ class Window(QMainWindow):
             True,
         )
         self.check_capture = button(card, "Test screen capture", self.test_capture, "compact")
+        self.locked.append(self.check_capture)
         self.check_capture.setToolTip("Test the selected monitor and encoder for two seconds")
+        self.capture_result = text(
+            card,
+            "Move a nonprivate window during the test so you can check for a changing picture.",
+            "sub",
+            True,
+        )
+        self.capture_result.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByKeyboard
+            | Qt.TextInteractionFlag.TextSelectableByMouse
+        )
         bar = row(card)
         text(bar, "Audio input", "sub")
         self.devices = choice(
@@ -971,6 +986,9 @@ class Window(QMainWindow):
     def test_capture(self):
         from ..recording import check_capture
 
+        if self.task is not None:
+            self.status.setText("Finish the current task first.")
+            return
         settings = self.values.copy()
         method = SCREEN_SOURCES[settings["screen_source"]]
         if (
@@ -978,12 +996,14 @@ class Window(QMainWindow):
                 self,
                 "Test screen capture",
                 f"Capture monitor {settings['monitor']} with {method} for two seconds? "
-                "The test runs without audio. It deletes the test clip when finished.",
+                "Close private windows. Keep a nonprivate animation visible or move a window. "
+                "The test runs without audio and deletes the temporary clip.",
             )
             != QMessageBox.StandardButton.Yes
         ):
             return
         width, fps = QUALITY[settings["manual_quality"]]
+        self.capture_result.setText("Checking the monitor. Keep something moving on screen.")
 
         def work():
             return check_capture(
@@ -991,14 +1011,24 @@ class Window(QMainWindow):
             )
 
         def done(result):
-            message = (
-                f"{method}  ·  {result['encoder']}  ·  {result['width']} × {result['height']}  ·  "
+            summary = {
+                "dark": "The picture stayed nearly black. Check the monitor or try another capture method.",
+                "static": "No clear movement. Retry with a moving window before recording a game.",
+                "changing": "Video decoded and the picture changed.",
+            }[result["picture"]]
+            if settings["capture_encoder"] not in ("auto", result["encoder"]):
+                summary += " The selected encoder was unavailable. CPU encoding was used."
+            detail = (
+                f"Monitor {settings['monitor']}  ·  {method}  ·  {result['encoder']}  ·  {result['width']} × {result['height']}  ·  "
                 f"{result['captured_seconds']:.1f} s  ·  {result['repeated_frames']} repeated frames"
             )
             if result["repeated_frames"] > fps // 4:
-                message += "  ·  Try 720p or change the capture method."
-            self.status.setText(message)
-            self.log.setPlainText(message)
+                summary += " Try 720p or change the capture method."
+            self.status.setText(summary)
+            self.capture_result.setText(summary + "\n" + detail)
+            self.log.setPlainText(self.capture_result.text())
+            if self.stack.currentWidget() is self.views["Settings"]:
+                self.capture_result.setFocus()
 
         self.run("Capture test", work, done)
 
@@ -1800,6 +1830,8 @@ class Window(QMainWindow):
             else:
                 self.status.setText(str(exc)[:175])
             self.log.setPlainText(str(exc))
+            if operation == "Capture test":
+                self.capture_result.setText(self.status.text())
             if operation in CAPTURES and not isinstance(exc, InterruptedError):
                 self.tray.refresh("Capture stopped · Open for details", "warning")
 

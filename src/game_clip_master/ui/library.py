@@ -25,6 +25,13 @@ from PySide6.QtWidgets import (
 )
 
 from ..editor.encoding import CODECS, DEVICES
+from ..editor.recovery import (
+    MAX_SECONDS,
+    check_duration,
+    drafts_in,
+    missing_recordings,
+    repaired_clips,
+)
 from ..editor.render import remux, render
 from ..editor.timeline import Timeline, preview
 from ..media import VIDEO, local_path, probe
@@ -34,10 +41,9 @@ from ..styles import STYLES
 from .art import Hero
 from .imports import VIDEOS, choose_recordings, find_highlights
 from .playback import Transport
+from .recovery import DraftBrowser, LocateRecordings
 from .sequence import SequenceMap
 from .widgets import box, button, choice, clear, panel, row, text
-
-MAX_SECONDS = (2**31 - 1) / 1000  # QSlider positions use signed 32-bit milliseconds.
 
 
 def suggested_video(folder, stem="Highlights"):
@@ -57,14 +63,6 @@ def remember_export(folder, project, video, summary):
     except (OSError, sqlite3.Error, ValueError):
         return f"{summary} · History unavailable. Use Show folder."
     return summary
-
-
-def check_duration(clips):
-    if (
-        any(c["end"] > MAX_SECONDS for c in clips)
-        or sum(c["end"] - c["start"] for c in clips) > MAX_SECONDS
-    ):
-        raise ValueError("Recording or sequence exceeds the desktop timeline's 24.8-day range.")
 
 
 def still(clip, pos, style, ratio, portrait="crop"):
@@ -209,7 +207,9 @@ class Library:
             subtitle.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
             text(card, item["started"] + " UTC", "small")
             bar = row(card, 4)
-            edit = button(bar, "Edit", lambda it=item: self.load(it["edl"], it), "primary")
+            edit = button(
+                bar, "Edit", lambda it=item: self.load(it["edl"], it, reconnect=True), "primary"
+            )
             play = button(bar, "Open", lambda it=item: self.open_media(it))
             play.setToolTip("Play the source file in your video player")
             more = button(bar, "More", lambda it=item: self.more(it), "ghost")
@@ -283,7 +283,7 @@ class Library:
                 "Copy original to MP4 · all audio tracks…", lambda: self.copy_original(item)
             )
         menu.addAction("Append to sequence", lambda: self.append_item(item))
-        menu.addAction("Edit entire session", lambda: self.load(item["edl"]))
+        menu.addAction("Edit entire session", lambda: self.load(item["edl"], reconnect=True))
         menu.addAction("Open source folder", lambda: self.open_folder(Path(item["path"]).parent))
         menu.addAction("Copy file path", lambda: self.copy_path(item["path"]))
         if item["latest"]:
@@ -368,7 +368,7 @@ class Library:
         text(resume, "Continue editing", "headline")
         text(
             resume,
-            "Resume the latest usable draft or open a saved edit list. Keep your source files in place.",
+            "Resume a recent edit or browse drafts to reconnect recordings that moved.",
             "sub",
             True,
         )
@@ -393,7 +393,7 @@ class Library:
         bar = row(self.toolbar, 7)
         button(bar, "Open edit", self.pick, "compact", "folder")
         self.drafts_button = button(bar, "Drafts", self.drafts, "compact")
-        self.drafts_button.setToolTip("Reopen an automatically saved edit")
+        self.drafts_button.setToolTip("Browse autosaves or reconnect recordings (Ctrl+Shift+O)")
         self.save_button = button(bar, "Save a copy", self.save_plan, "compact")
         self.save_button.setToolTip("Save a new edit list (Ctrl+S or Ctrl+Shift+S)")
         self.undo_button = button(bar, "", self.undo, "compact", "undo")
@@ -540,6 +540,7 @@ class Library:
         for key, action in [
             ("K", self.transport.toggle),
             ("Ctrl+O", self.pick),
+            ("Ctrl+Shift+O", self.drafts),
             ("Ctrl+E", self.export),
             ("Ctrl+Up", lambda: self.change(-1)),
             ("Ctrl+Down", lambda: self.change(1)),
@@ -815,6 +816,7 @@ class Library:
             elif not self.app.isVisible() or self.app.isMinimized():
                 self.app.ready({"edl": str(plan), "events": len(clips)})
             elif self.load(plan, durations=durations):
+                self.schedule_draft()
                 self.app.status.setText(
                     "Recording ready. Set In and Out, then preview with Ctrl+P."
                     if len(clips) == 1
@@ -835,7 +837,7 @@ class Library:
         if self.app.busy:
             return
         if self.timeline is None:
-            self.load(item["edl"], item)
+            self.load(item["edl"], item, reconnect=True)
             return
         try:
             self.append(self.match(Timeline(item["edl"]), item))
@@ -901,76 +903,55 @@ class Library:
             self.app.status.setText("Autosave failed. Use Save a copy. " + str(exc)[:85])
             return False
 
-    def recent_drafts(self):
-        root = Path(self.folder) / "drafts"
-        for path in sorted(
-            root.glob("*.edl.json"), key=lambda p: p.stat().st_mtime_ns, reverse=True
-        ):
-            try:
-                clips = Timeline(path).clips
-                check_duration(clips)
-                if all(Path(source).is_file() for source in {c["source"] for c in clips}):
-                    yield path, clips
-            except (ValueError, OSError):
-                continue
-
     def resume(self):
-        if not self.preserve_edit():
+        if self.app.busy or not self.preserve_edit():
             return
         try:
-            item = next(self.recent_drafts(), None)
-            if item is None:
+            draft = next((d for d in drafts_in(self.folder) if not d.missing), None)
+            if draft is None:
                 self.app.status.setText(
-                    "No usable draft in this library. Try demo or Import video."
+                    "No usable draft in this library. Open Editor → Browse drafts to locate moved recordings."
                 )
                 return
-            path, clips = item
-            if path == self.draft:
+            if draft.path == self.draft:
                 self.app.show_page("Editor")
                 self.list.setFocus()
-            elif not self.load(path):
+            elif not self.load(draft.path):
                 return
-            self.app.status.setText(f"Resumed draft · {Path(clips[0]['source']).name}")
+            self.app.status.setText(f"Resumed draft · {draft.title}")
         except OSError as exc:
             self.app.status.setText(str(exc))
 
     def drafts(self):
-        from PySide6.QtWidgets import QMenu
-
         self.transport.pause()
-        if not self.preserve_edit():
+        if self.app.busy or not self.preserve_edit():
             return
-        root = Path(self.folder) / "drafts"
-        try:
-            menu = QMenu(self.app)
-            menu.setStyleSheet(
-                "QMenu{background:#1c2435;padding:5px;}QMenu::item{padding:7px;}QMenu::item:selected{background:#27504c;}"
-            )
-            for path, clips in self.recent_drafts():
-                date = datetime.fromtimestamp(path.stat().st_mtime).strftime("%b %d  %H:%M")
-                title = Path(clips[0]["source"]).name[:36].replace("&", "&&")
-                menu.addAction(
-                    f"{date}    ·    {title}    ({len(clips)})",
-                    lambda checked=False, p=path: self.load(p),
-                )
-                if len(menu.actions()) == 10:
-                    break
-            if not menu.actions():
-                menu.addAction("No usable drafts in this library").setEnabled(False)
-            menu.addSeparator()
-            menu.addAction("Open drafts folder", lambda: self.open_folder(root)).setEnabled(
-                root.is_dir()
-            )
-            menu.exec(self.drafts_button.mapToGlobal(self.drafts_button.rect().bottomLeft()))
-            menu.deleteLater()
-        except OSError as exc:
-            self.app.status.setText(str(exc))
+        browser = DraftBrowser(self)
+        if browser.exec() and browser.path:
+            self.load(browser.path, reconnect=True)
+        browser.deleteLater()
 
     def pick(self):
         self.transport.pause()
         path, _ = QFileDialog.getOpenFileName(self.app, "Open edit list", "", "Edit lists (*.json)")
         if path:
-            self.load(path)
+            self.load(path, reconnect=True)
+
+    def locate(self, missing):
+        self.transport.pause()
+        dialog = LocateRecordings(self, missing)
+        dialog.exec()
+        checked = dialog.checked
+        dialog.deleteLater()
+        if not checked:
+            self.app.status.setText("Reconnection cancelled. The current edit is unchanged.")
+        return checked
+
+    def save_repair(self):
+        if self.flush_draft():
+            self.app.status.setText(
+                "Recordings reconnected in a new draft. Review the cuts and use Ctrl+S for a named copy."
+            )
 
     @staticmethod
     def match(plan, item):
@@ -992,7 +973,7 @@ class Library:
                 return c
         raise ValueError("Source clip no longer matches this edit list")
 
-    def load(self, path, item=None, *, durations=None):
+    def load(self, path, item=None, *, durations=None, reconnect=False):
         if self.app.busy:
             self.app.status.setText("Finish capture before editing.")
             return
@@ -1003,11 +984,19 @@ class Library:
             if item:
                 plan.clips[:] = [self.match(plan, item)]
             check_duration(plan.clips)
-            for source in dict.fromkeys(c["source"] for c in plan.clips):
-                if not Path(source).is_file():
+            missing = missing_recordings(plan.clips)
+            if missing:
+                if not reconnect:
                     raise ValueError(
-                        f"Missing recording. Restore it before reopening this edit: {source}"
+                        f"Missing recording. Use Open edit to locate {Path(next(iter(missing))).name}."
                     )
+                checked = self.locate(missing)
+                if not checked:
+                    return False
+                plan.clips[:] = repaired_clips(plan.clips, checked)
+                durations = {str(m.path): m.duration for m in checked.values()}
+                if missing_recordings(plan.clips):
+                    raise ValueError("A recording moved during the check. Open the edit again.")
             self.draft = None
             self.clear_previews()
             if durations:
@@ -1034,8 +1023,10 @@ class Library:
             self.rebuild(0)
             self.list.setFocus()
             self.draft = Path(self.folder) / "drafts" / f"{uuid4().hex}.edl.json"
+            if missing:
+                self.save_repair()
             return True
-        except (ValueError, OSError) as exc:
+        except (ValueError, OSError, RuntimeError) as exc:
             self.app.status.setText(str(exc))
 
     def describe_cut(self, item, n, clip):
@@ -1179,7 +1170,15 @@ class Library:
         if self.current():
             self.transport.pause(False)
             bar = self.transport.scrub
-            bar.setValue(bar.value() + round(delta * 1000 / self.fps.currentData()))
+            # Round an absolute frame position, so 60 steps at 60 fps cover
+            # exactly one second even though the slider uses milliseconds.
+            fps = self.fps.currentData()
+            offset = bar.value() - bar.minimum()
+            frame = round(offset * fps / 1000)
+            target = round(frame * 1000 / fps)
+            if (target - offset) * delta <= 0:
+                target = round((frame + delta) * 1000 / fps)
+            bar.setValue(bar.minimum() + target)
 
     def mark(self, index):
         if self.current():
@@ -1313,6 +1312,34 @@ class Library:
 
     def ready_to_render(self):
         if not self.timeline or self.app.busy or not self.trim():
+            return False
+        try:
+            missing = missing_recordings(self.timeline.clips)
+        except (OSError, ValueError) as exc:
+            self.app.status.setText(f"Cannot check recordings. {exc}")
+            return False
+        if missing:
+            if not self.preserve_edit():
+                return False
+            checked = self.locate(missing)
+            if not checked:
+                return False
+            index = self.list.currentRow()
+            try:
+                updated = repaired_clips(self.timeline.clips, checked)
+                if missing_recordings(updated):
+                    raise ValueError("A recording moved during the check. Try again.")
+                self.timeline.replace_sequence(index, updated)
+            except (OSError, ValueError) as exc:
+                self.app.status.setText(str(exc))
+                return False
+            self.clear_previews()
+            self.durations.update({str(m.path): m.duration for m in checked.values()})
+            self.draft = Path(self.folder) / "drafts" / f"{uuid4().hex}.edl.json"
+            self.reviewed_mix = False
+            self.rebuild(index, self.transport.scrub.value())
+            self.save_repair()
+            self.list.setFocus()
             return False
         if not self.reviewed_mix and "mix" in self.timeline.plan:
             mix = self.timeline.plan["mix"]
