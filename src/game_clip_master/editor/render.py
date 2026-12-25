@@ -159,6 +159,21 @@ class HardwareEncodeError(RuntimeError):
     """An encoder failed on real frames after its synthetic probe succeeded."""
 
 
+def storage_error(details):
+    return any(
+        issue in details
+        for issue in (
+            "no space left",
+            "permission denied",
+            "disk full",
+            "disk is full",
+            "not enough space on the disk",
+            "read-only file system",
+            "disk quota exceeded",
+        )
+    )
+
+
 def encode_part(encoder, args, controls, elapsed, total, log):
     try:
         encode(args, controls, elapsed, total, log)
@@ -166,9 +181,7 @@ def encode_part(encoder, args, controls, elapsed, total, log):
         details = str(exc).lower()
         if controls and controls.stop.is_set():
             raise InterruptedError("Export cancelled") from exc
-        if not encoder.hardware or any(
-            issue in details for issue in ("no space left", "permission denied", "disk full")
-        ):
+        if not encoder.hardware or storage_error(details):
             raise
         # Only retry errors attributed to video encoding. A failed input, audio
         # track or full disk should not trigger a second complete render.
@@ -209,6 +222,7 @@ def render(
     codec = edl.get("video_codec", "h264") if codec is None else codec
     options = (edl, edl_path, output, short_side, style, controls, codec, portrait)
     if controls:
+        controls.metrics.pop("encoder", None)
         controls.metrics.pop("fallback_from", None)
     try:
         name = _render_once(*options, device)
@@ -220,6 +234,7 @@ def render(
         if controls:
             if controls.stop.is_set():
                 raise InterruptedError("Export cancelled") from exc
+            controls.metrics.pop("encoder", None)
             controls.metrics["fallback_from"] = str(exc)
             controls.report(0, 1, 0)
         # All parts from the failed attempt are gone. Never splice segments
@@ -416,9 +431,11 @@ def _render_once(edl, edl_path, output, short_side, style, controls, codec, port
                 ]
                 try:
                     encode(cuda, controls, elapsed, expected, log)
-                except RuntimeError:
+                except RuntimeError as exc:
                     if controls and controls.stop.is_set():
                         raise InterruptedError("Export cancelled") from None
+                    if storage_error(str(exc).lower()):
+                        raise
                     completed.unlink(missing_ok=True)
                     encode_part(encoder, args, controls, elapsed, expected, folder / "retry.log")
             else:

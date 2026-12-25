@@ -398,6 +398,17 @@ def test_one_pass_export_and_gpu_decode_retry(tmp_path, monkeypatch):
     calls.clear()
     render(path, tmp_path / "effect.mp4", 90, "Funny")
     assert len(calls) == 1
+    calls.clear()
+
+    def full_disk(args, *rest):
+        calls.append(args)
+        raise RuntimeError("[h264_nvenc] No space left on device")
+
+    monkeypatch.setattr(module, "encode", full_disk)
+    with pytest.raises(RuntimeError, match="No space left"):
+        render(path, tmp_path / "full.mp4", 90)
+    assert len(calls) == 1 and "-hwaccel" in calls[0]
+    assert not (tmp_path / "full.mp4").exists()
 
 
 def test_profile_probe_uses_requested_size_and_expires(monkeypatch, tmp_path):

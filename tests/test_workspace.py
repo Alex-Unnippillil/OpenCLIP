@@ -740,6 +740,8 @@ def test_settings_probe_reset_and_history_failure_keeps_export(desktop, sample, 
     lib.export()
     settle(w)
     assert "History unavailable" in w.status.text() and w.play_export.isVisible()
+    latest = json.loads(w.diagnostics.report())["recent"][0]
+    assert latest["task"] == "Export" and latest["encoder"] == "libx264"
     output = home / "Highlights (2).mp4"
     assert Path(lib.last_export) == output and existing.read_bytes() == b"keep me"
     media = probe(output)
@@ -808,3 +810,27 @@ def test_legacy_number_alone_does_not_arm_mic(tmp_path):
     updated = Preferences(tmp_path)
     assert updated.data["input_id"] is None and updated.data["monitor"] == 2
     assert "Find inputs" in updated.warning
+
+
+@pytest.mark.parametrize("task", ["Preview", "Export"])
+def test_live_stats_handle_encoding_without_capture_metrics(desktop, task):
+    from game_clip_master.controls import Controls
+
+    w = desktop
+    w.busy = task
+    w.controls = Controls()
+    try:
+        w.controls.metrics.update(encoder="libx264")
+        w.show_stats()
+        assert "libx264" in w.stats.text() and "repeated frames" not in w.stats.text()
+        w.controls.metrics.update(encoder="libaom-av1", fallback_from="av1_amf")
+        w.show_stats()
+        assert "libaom-av1" in w.stats.text() and "av1_amf" in w.stats.text()
+        w.debug()
+        assert task in w.debug_panel.tip.text() and "Capture used" not in w.debug_panel.tip.text()
+        assert json.loads(w.diagnostics.report())["current"]["fallback_from"] == "av1_amf"
+        w.controls.metrics.update(fallback_from="private source path")
+        assert "private source path" not in w.diagnostics.report()
+        w.debug_panel.close()
+    finally:
+        w.busy = ""

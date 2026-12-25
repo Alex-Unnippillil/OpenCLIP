@@ -249,14 +249,16 @@ class Window(QMainWindow):
         if "app_ram_mib" in data:
             metrics.append(f"{data['app_ram_mib']} MiB")
         if "encoder" in data:
-            metrics.extend(
-                [
-                    data["encoder"],
-                    f"{data['repeated_frames']} repeated frames",
-                    f"{data.get('skipped_samples', 0)} skipped samples",
-                    f"{data['audio_warnings']} audio warnings",
-                ]
-            )
+            metrics.append(data["encoder"])
+            if failed := data.get("fallback_from"):
+                metrics.append(f"CPU retry after {failed}")
+            for key, label in (
+                ("repeated_frames", "repeated frames"),
+                ("skipped_samples", "skipped samples"),
+                ("audio_warnings", "audio warnings"),
+            ):
+                if key in data:
+                    metrics.append(f"{data[key]} {label}")
         else:
             metrics.extend(
                 [
@@ -1779,8 +1781,9 @@ class Window(QMainWindow):
         try:
             self.status.setText("Done")
             result = task.result()
+            details = self.controls.metrics if operation in ("Export", "Preview") else result
             self.callback(result)
-            self.diagnostics.record(operation, result)
+            self.diagnostics.record(operation, details)
             if operation in CAPTURES:
                 self.tray.refresh(
                     "Saved · Open to review" if self.pending_review else "Capture stopped"
